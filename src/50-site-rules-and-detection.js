@@ -98,7 +98,8 @@ function isSafeNavigationControl(element, explicitlySelected = false) {
   if (destructive.some((word) => label === word || label.startsWith(word + " ") || label.endsWith(" " + word))) return false;
   if (tag === "a") {
     const href = element.getAttribute("href")?.trim();
-    return Boolean(href) && !/^(?:javascript|data|vbscript):/i.test(href);
+    const baseUrl = element.ownerDocument?.baseURI || getCurrentUrl();
+    return Boolean(href && normalizeNavigationUrl(href, baseUrl));
   }
   return (explicitlySelected || isInPaginationContext(element)) && element.getAttribute("type")?.toLowerCase() !== "submit";
 }
@@ -119,18 +120,25 @@ function findRelPaginationUrl(direction, document, currentUrl) {
   return null;
 }
 
+function canonicalizeHostname(hostname) {
+  return String(hostname || "").toLowerCase().replace(/\.$/, "");
+}
+
 function getSiteRule(url) {
   try {
     const raw = Services.prefs.getStringPref(PREF_BRANCH + "site-rules", "");
     if (!raw || raw.length > 8192) return null;
     const rules = JSON.parse(raw);
     if (!rules || typeof rules !== "object" || Array.isArray(rules)) return null;
-    const hostname = new URL(url).hostname.toLowerCase().replace(/\.$/, "");
-    const entries = Object.entries(rules).filter(([pattern]) => {
-      const host = String(pattern).toLowerCase();
-      return host.startsWith("*.") ? hostname.endsWith("." + host.slice(2)) : hostname === host;
-    }).sort((a, b) => b[0].length - a[0].length);
-    const rule = entries[0]?.[1];
+    const hostname = canonicalizeHostname(new URL(url).hostname);
+    const entries = Object.entries(rules).map(([pattern, rule]) => {
+      const wildcard = String(pattern).startsWith("*.");
+      const host = canonicalizeHostname(wildcard ? String(pattern).slice(2) : pattern);
+      const matches = wildcard ? hostname !== host && hostname.endsWith("." + host) : hostname === host;
+      return { pattern, rule, wildcard, host, matches };
+    }).filter((entry) => entry.matches)
+      .sort((a, b) => Number(a.wildcard) - Number(b.wildcard) || b.host.length - a.host.length || a.pattern.localeCompare(b.pattern));
+    const rule = entries[0]?.rule;
     if (!rule || typeof rule !== "object" || Array.isArray(rule)) return null;
     const cleanSelector = (value) => typeof value === "string" && value.length <= 512 ? value.trim() : "";
     const cleanWords = (value) => Array.isArray(value) ? value.filter((word) => typeof word === "string" && word.trim() && word.length <= 80).slice(0, 50).map((word) => word.trim().toLowerCase()) : [];
@@ -162,15 +170,16 @@ function isInfiniteScrollPage(document) {
 
 function hasExplicitPaginationContainer(document) {
   try {
-    return Boolean(document.querySelector('nav[class*="pagination"], [role="navigation"][class*="pagination"], nav[aria-label*="pagination"], [role="navigation"][aria-label*="pagination"]'));
+    return Boolean(document.querySelector('nav[aria-label*="pagination" i], [role="navigation"][aria-label*="pagination" i], nav[class*="pagination" i], [role="navigation"][class*="pagination" i], [class*="pagination" i], [id*="pagination" i], [class*="pager" i], [id*="pager" i]'));
   } catch (error) {
     return false;
   }
 }
 
-function shouldSkipInfiniteScroll(document, siteRule) {
+function shouldSkipInfiniteScroll(document, siteRule, direction = 1) {
   if (siteRule?.infiniteScroll === "block") return true;
-  if (siteRule?.infiniteScroll === "allow" || siteRule?.nextSelector || siteRule?.previousSelector) return false;
+  const selector = direction === 1 ? siteRule?.nextSelector : siteRule?.previousSelector;
+  if (siteRule?.infiniteScroll === "allow" || selector) return false;
   return isInfiniteScrollPage(document) && !hasExplicitPaginationContainer(document);
 }
 
