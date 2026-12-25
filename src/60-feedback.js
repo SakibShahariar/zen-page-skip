@@ -55,9 +55,16 @@ function showNativeToast(message, duration) {
   }
 }
 
+window.addEventListener("unload", () => {
+  toastGeneration++;
+}, { once: true });
+
 function showToast(message) {
   try {
-    if (!getToastEnabled()) return;
+    if (!getToastEnabled()) {
+      toastGeneration++;
+      return;
+    }
     const duration = getToastDuration();
     if (showNativeToast(message, duration)) return;
     showNotificationToast(message, duration);

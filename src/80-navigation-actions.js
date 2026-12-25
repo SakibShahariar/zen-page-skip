@@ -88,6 +88,10 @@ function jumpToPageInternal() {
     showToast("No active page");
     return;
   }
+  if (!normalizeNavigationUrl(url)) {
+    showToast("Pagination is not supported on this page");
+    return;
+  }
   if (isSiteDisabled(url)) {
     showToast("Zen Page Skip disabled on this site");
     return;
@@ -183,6 +187,12 @@ function jumpInternal(direction) {
     return;
   }
 
+  if (!normalizeNavigationUrl(url)) {
+    debugLog("navigation-aborted", { reason: "unsupported-page" });
+    showToast("Pagination is not supported on this page");
+    return;
+  }
+
   if (isSiteDisabled(url)) {
     debugLog("navigation-aborted", { reason: "site-disabled" });
     showToast("Zen Page Skip disabled on this site");
@@ -231,9 +241,13 @@ function jumpInternal(direction) {
     const label = normalizedText(control) || "pagination control";
     const href = control.getAttribute("href");
     const targetDescription = href ? describeControlTarget(href, url, label) : label;
-    const controlTarget = href ? normalizeNavigationUrl(href, url) : null;
+    const controlTarget = href ? normalizeNavigationUrl(href, document?.baseURI || url) : null;
     if (href && !controlTarget) {
       showToast("Unsafe pagination destination blocked");
+      return;
+    }
+    if (controlTarget && controlTarget === normalizeNavigationUrl(url)) {
+      showToast("Pagination control points to the current page");
       return;
     }
     const hashOnly = controlTarget ? isHashOnlyNavigation(url, controlTarget) : false;
@@ -252,7 +266,7 @@ function jumpInternal(direction) {
       control.click();
       if (hashOnly) {
         if (hashMode === "allow") showToast("Fragment changed; page content may not have changed");
-        else monitorHashContentChange(beforeHashSignature);
+        else monitorHashContentChange(beforeHashSignature, tab, document);
       } else {
         showToast(direction === 1 ? "Going to next page" : "Going to previous page");
       }
@@ -318,8 +332,14 @@ function explainPagination(direction = 1) {
   const url = getCurrentUrl();
   const normalizedUrl = normalizeNavigationUrl(url);
   const directionName = direction === 1 ? "next" : "previous";
-  if (!tab || !normalizedUrl) {
+  if (!tab || !url) {
     return { success: false, direction: directionName, method: null, target: null, reason: "no-active-page", matchedRule: null };
+  }
+  if (!normalizedUrl) {
+    return { success: false, direction: directionName, method: null, target: null, reason: "unsupported-page", matchedRule: null };
+  }
+  if (isCurrentTabPaused()) {
+    return { success: false, direction: directionName, method: null, target: null, reason: "tab-paused", matchedRule: null };
   }
   if (isSiteDisabled(normalizedUrl)) {
     return { success: false, direction: directionName, method: null, target: null, reason: "site-disabled", matchedRule: null };
@@ -359,7 +379,7 @@ function explainPagination(direction = 1) {
   const control = action === "url" ? null : findPaginationControl(direction);
   if (control) {
     const href = control.getAttribute("href");
-    const target = href ? normalizeNavigationUrl(href, normalizedUrl) : null;
+    const target = href ? normalizeNavigationUrl(href, document?.baseURI || normalizedUrl) : null;
     if (href && !target) {
       return { success: false, direction: directionName, method: null, target: null, reason: "unsafe-control-target", matchedRule };
     }
@@ -368,6 +388,9 @@ function explainPagination(direction = 1) {
       try {
         if (document.querySelector(selector) === control) method = "site-selector";
       } catch (error) {}
+    }
+    if (target && target === normalizedUrl) {
+      return { success: false, direction: directionName, method, target, action: "click", hashOnly: false, reason: "self-navigation", matchedRule };
     }
     const hashOnly = target ? isHashOnlyNavigation(normalizedUrl, target) : false;
     if (hashOnly && siteRule?.hashMode === "disable") {
@@ -419,14 +442,30 @@ function toggleCurrentSite() {
     return false;
   }
 
-  const currentRule = getSiteRule(url);
-  const enabled = currentRule?.enabled === false;
-  const existing = rules[hostname];
-  if (existing !== undefined && (!existing || typeof existing !== "object" || Array.isArray(existing))) {
-    showToast("Could not toggle this site's pagination; check its site rules");
+  if (!hostname) {
+    showToast("Pagination is not supported on this page");
     return false;
   }
-  rules[hostname] = { ...(existing || {}), enabled };
+  const currentRule = getSiteRule(url);
+  const enabled = currentRule?.enabled === false;
+  // Merge any exact-host keys that canonicalize to this hostname (for
+  // example "EXAMPLE.test." or "example.test.") so writing the canonical
+  // key does not lose settings or leave a duplicate rule that could win
+  // precedence. Wildcard keys are intentionally left untouched: toggling
+  // while a wildcard rule applies creates an exact-host override.
+  let existing = {};
+  for (const key of Object.keys(rules)) {
+    if (key.startsWith("*.")) continue;
+    if (canonicalizeHostname(key) !== hostname) continue;
+    const value = rules[key];
+    if (!value || typeof value !== "object" || Array.isArray(value)) {
+      showToast("Could not toggle this site's pagination; check its site rules");
+      return false;
+    }
+    existing = { ...existing, ...value };
+    delete rules[key];
+  }
+  rules[hostname] = { ...existing, enabled };
   const serialized = JSON.stringify(rules);
   if (serialized.length > 8192) {
     showToast("Site rules are full; remove an old rule before toggling this site");

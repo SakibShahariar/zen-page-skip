@@ -58,21 +58,40 @@ function matchesWords(text, words) {
   return words.includes(text);
 }
 
+const PAGINATION_CONTEXT_SELECTOR = 'nav[aria-label*="pagination" i], [role="navigation"][aria-label*="pagination" i], nav[class*="pagination" i], [role="navigation"][class*="pagination" i], [class*="pagination" i], [id*="pagination" i], [class*="pager" i], [id*="pager" i]';
+
 function isDisabled(element) {
-  return element.hasAttribute("disabled") ||
+  if (element.hasAttribute("disabled") ||
     element.hasAttribute("hidden") ||
     element.hidden === true ||
+    element.inert === true ||
     element.getAttribute("aria-hidden") === "true" ||
     element.getAttribute("aria-disabled") === "true" ||
     element.getAttribute("aria-current") === "page" ||
-    element.classList?.contains("disabled") === true ||
-    // Head <link rel="next"> / <link rel="prev"> elements are not rendered,
-    // but are valid and preferred pagination metadata.
-    (element.tagName?.toLowerCase() !== "link" && typeof element.getClientRects === "function" && element.getClientRects().length === 0);
+    element.classList?.contains("disabled") === true) return true;
+  try {
+    if (element.closest?.('[aria-hidden="true"], [inert]')) return true;
+  } catch (error) {
+    return true;
+  }
+  try {
+    const view = element.ownerDocument?.defaultView;
+    const style = typeof view?.getComputedStyle === "function" ? view.getComputedStyle(element) : null;
+    if (style && (style.visibility === "hidden" || style.visibility === "collapse" || style.display === "none")) return true;
+  } catch (error) {
+    return true;
+  }
+  // Head <link rel="next"> / <link rel="prev"> elements are not rendered,
+  // but are valid and preferred pagination metadata.
+  return element.tagName?.toLowerCase() !== "link" && typeof element.getClientRects === "function" && element.getClientRects().length === 0;
 }
 
 function isInPaginationContext(element) {
-  return Boolean(element.closest('nav[aria-label*="pagination" i], [role="navigation"][aria-label*="pagination" i], nav[class*="pagination"], [role="navigation"][class*="pagination"], [class*="pagination"], [id*="pagination"], [class*="pager"], [id*="pager"]'));
+  try {
+    return Boolean(element.closest?.(PAGINATION_CONTEXT_SELECTOR));
+  } catch (error) {
+    return false;
+  }
 }
 
 function isInExcludedWidgetContext(element) {
@@ -98,7 +117,13 @@ function isSafeNavigationControl(element, explicitlySelected = false) {
   if (destructive.some((word) => label === word || label.startsWith(word + " ") || label.endsWith(" " + word))) return false;
   if (tag === "a") {
     const href = element.getAttribute("href")?.trim();
-    return Boolean(href) && !/^(?:javascript|data|vbscript|mailto|tel|file|ftp):/i.test(href);
+    if (!href) return false;
+    // Reuse the same HTTP(S)-only, credential-free validation as direct
+    // navigation. The dummy base only applies when neither the element's
+    // document nor the current page provides a real base (unit-test mocks);
+    // jumpInternal() revalidates against the real current URL before click().
+    const base = element.ownerDocument?.baseURI || getCurrentUrl() || "https://zen-page-skip.invalid/";
+    return Boolean(normalizeNavigationUrl(href, base));
   }
   return (explicitlySelected || isInPaginationContext(element)) && element.getAttribute("type")?.toLowerCase() !== "submit";
 }
@@ -169,7 +194,7 @@ function isInfiniteScrollPage(document) {
 
 function hasExplicitPaginationContainer(document) {
   try {
-    return Boolean(document.querySelector('nav[aria-label*="pagination" i], [role="navigation"][aria-label*="pagination" i], nav[class*="pagination" i], [role="navigation"][class*="pagination" i], [class*="pagination" i], [id*="pagination" i], [class*="pager" i], [id*="pager" i]'));
+    return Boolean(document.querySelector(PAGINATION_CONTEXT_SELECTOR));
   } catch (error) {
     return false;
   }
@@ -183,6 +208,8 @@ function shouldSkipInfiniteScroll(document, siteRule, direction = 1) {
 }
 
 function findPaginationControl(direction) {
+  const currentUrl = getCurrentUrl();
+  if (currentUrl && !normalizeNavigationUrl(currentUrl)) return null;
   const document = getPageDocument();
   if (!document) return null;
 

@@ -41,9 +41,29 @@ function monitorHashContentChange(beforeSignature, tab, originatingDocument) {
   showToast("Checking hash-based pagination");
   let attempts = 0;
   const verify = () => {
-    const browser = tab?.linkedBrowser;
-    if (!browser || browser.contentDocument !== originatingDocument) return;
-    const afterSignature = getPageContentSignature(originatingDocument);
+    let browser = null;
+    try {
+      browser = tab?.linkedBrowser;
+    } catch (error) {
+      browser = null;
+    }
+    let currentDocument = null;
+    try {
+      currentDocument = browser?.contentDocument;
+    } catch (error) {
+      currentDocument = null;
+    }
+    if (!browser || !originatingDocument || currentDocument !== originatingDocument) {
+      showToast("Hash verification unavailable");
+      return;
+    }
+    let afterSignature;
+    try {
+      afterSignature = getPageContentSignature(originatingDocument);
+    } catch (error) {
+      showToast("Hash verification unavailable");
+      return;
+    }
     if (afterSignature !== beforeSignature) {
       showToast("Page content updated");
       return;
@@ -68,7 +88,8 @@ function navigateHashTarget(tab, targetUrl, mode) {
   } catch (error) {
     return false;
   }
-  const beforeSignature = getPageContentSignature(browser.contentDocument || contentWindow.document);
+  const originatingDocument = browser.contentDocument || contentWindow.document;
+  const beforeSignature = getPageContentSignature(originatingDocument);
   try {
     contentWindow.location.hash = target.hash;
   } catch (error) {
@@ -78,7 +99,7 @@ function navigateHashTarget(tab, targetUrl, mode) {
   if (mode === "allow") {
     showToast("Fragment changed; page content may not have changed");
   } else {
-    monitorHashContentChange(beforeSignature, tab, browser.contentDocument || contentWindow.document);
+    monitorHashContentChange(beforeSignature, tab, originatingDocument);
   }
   return true;
 }

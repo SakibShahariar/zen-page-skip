@@ -1,6 +1,6 @@
 "use strict";
 
-const MOD_VERSION = "0.27.0";
+const MOD_VERSION = "0.27.1";
 const PREF_BRANCH = "zen-page-skip.";
 const DEFAULT_NEXT_SHORTCUT = "Alt+]";
 const DEFAULT_PREVIOUS_SHORTCUT = "Alt+[";
@@ -23,9 +23,12 @@ const PAGE_PATTERNS = [
 function getPageNumberFromUrl(url) {
   for (const pattern of PAGE_PATTERNS) {
     const match = url.match(pattern.regex);
-    if (match) return Number.parseInt(match[match.length - 1], 10);
+    if (!match) continue;
+    const page = Number.parseInt(match[match.length - 1], 10);
+    if (Number.isSafeInteger(page) && page >= 1) return page;
   }
-  return getCustomPageTemplate(url)?.page ?? null;
+  const customPage = getCustomPageTemplate(url)?.page;
+  return Number.isSafeInteger(customPage) && customPage >= 1 ? customPage : null;
 }
 
 function validateNumberedFallback(currentUrl, targetUrl, document) {
@@ -68,7 +71,9 @@ function getNumberedPageUrl(url, direction) {
   for (const pattern of PAGE_PATTERNS) {
     const match = url.match(pattern.regex);
     if (!match) continue;
-    const nextPage = Number.parseInt(match[match.length - 1], 10) + direction;
+    const currentPage = Number.parseInt(match[match.length - 1], 10);
+    if (!Number.isSafeInteger(currentPage) || currentPage < 1) continue;
+    const nextPage = currentPage + direction;
     if (!Number.isSafeInteger(nextPage) || nextPage < 1) return null;
     const candidate = pattern.build(url, nextPage);
     return candidate !== url ? candidate : null;
@@ -104,7 +109,9 @@ function getCustomPageTemplate(url) {
     const expression = new RegExp("^" + escapeRegExp(parts[0]) + "(\\d+)" + escapeRegExp(parts[1]) + "$");
     const match = current.href.match(expression);
     if (!match) return null;
-    return { template, page: Number(match[1]), current };
+    const page = Number(match[1]);
+    if (!Number.isSafeInteger(page) || page < 1) return null;
+    return { template, page, current };
   } catch (error) {
     debugLog("custom-page-template-invalid", { reason: "invalid-url" });
     return null;

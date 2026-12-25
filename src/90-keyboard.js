@@ -2,14 +2,40 @@ function isEditable(target) {
   if (!target) return false;
   if (target.ownerDocument?.designMode?.toLowerCase() === "on") return true;
   try {
-    if (target.closest?.('[aria-hidden="true"], [inert], [hidden]')) return true;
     const editable = target.closest?.("[contenteditable]");
-    if (editable && editable.getAttribute("contenteditable")?.toLowerCase() !== "false") return true;
+    if (editable && editable.getAttribute?.("contenteditable")?.toLowerCase() !== "false") return true;
   } catch (error) {
     return true;
   }
   const tag = target.tagName?.toLowerCase();
   return tag === "input" || tag === "textarea" || tag === "select";
+}
+
+function isInHiddenContext(target) {
+  if (!target) return false;
+  try {
+    return Boolean(target.closest?.('[aria-hidden="true"], [inert], [hidden]'));
+  } catch (error) {
+    return true;
+  }
+}
+
+const SUPPORTED_NAMED_KEYS = new Set([
+  "escape", "enter", "tab", "backspace", "delete", "insert", "home", "end",
+  "pageup", "pagedown", "arrowleft", "arrowright", "arrowup", "arrowdown",
+  "capslock", "numlock", "scrolllock", "pause", "printscreen", "contextmenu"
+]);
+
+function isSupportedShortcutKey(key) {
+  if (!key) return false;
+  if (key.length === 1) return true;
+  if (SUPPORTED_NAMED_KEYS.has(key)) return true;
+  const fnMatch = /^f(\d{1,2})$/.exec(key);
+  if (fnMatch) {
+    const number = Number(fnMatch[1]);
+    return number >= 1 && number <= 24;
+  }
+  return false;
 }
 
 function parseShortcut(shortcut) {
@@ -36,6 +62,7 @@ function parseShortcut(shortcut) {
   };
   parsed.key = aliases[parts.at(-1)] || parts.at(-1);
   if (["ctrl", "control", "alt", "option", "shift", "meta", "cmd", "command", "super", "win", "windows"].includes(parsed.key)) return null;
+  if (!isSupportedShortcutKey(parsed.key)) return null;
   return parsed;
 }
 
@@ -89,7 +116,12 @@ window.addEventListener("unload", () => {
 function matches(event, shortcut) {
   const parsed = parseShortcut(shortcut);
   if (!parsed) return false;
-  const eventKey = event.key?.toLowerCase();
+  let eventKey = event.key?.toLowerCase();
+  const eventAliases = {
+    esc: "escape", return: "enter", spacebar: " ", space: " ",
+    left: "arrowleft", right: "arrowright", up: "arrowup", down: "arrowdown"
+  };
+  if (eventKey && eventAliases[eventKey]) eventKey = eventAliases[eventKey];
   const keyMatches = eventKey === parsed.key ||
     (parsed.key === "]" && event.code === "BracketRight") ||
     (parsed.key === "[" && event.code === "BracketLeft");
@@ -101,7 +133,7 @@ function matches(event, shortcut) {
 }
 
 function onKeyDown(event) {
-  if (event.isComposing || event.keyCode === 229 || isEditable(event.target)) return;
+  if (event.isComposing || event.keyCode === 229 || isEditable(event.target) || isInHiddenContext(event.target)) return;
 
   const shortcuts = getShortcuts();
 

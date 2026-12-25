@@ -23,7 +23,7 @@ Supported modifiers:
 - `Shift`
 - `Meta` / `Cmd` / `Command` / `Super` / `Win` / `Windows`
 
-`Ctrl` and `Cmd`/`Meta`/`Super` are distinct. Arrow aliases include `Left`, `Right`, `Up`, and `Down`; key aliases include `Esc`, `Return`, and `Space`.
+`Ctrl` and `Cmd`/`Meta`/`Super` are distinct. Arrow aliases include `Left`, `Right`, `Up`, and `Down`; key aliases include `Esc`, `Return`, and `Space`. Supported keys are single characters (such as `P`, `]`, or `,`), the arrow keys, `F1`–`F24`, and navigation keys such as `Escape`, `Enter`, `Tab`, `Home`, `End`, `PageUp`, and `PageDown`; unrecognized multi-character key names are reported as invalid. Matching uses the key produced by the active keyboard layout (`event.key`), with `event.code` only as a fallback for the unshifted `]`/`[` defaults, so letter shortcuts follow the layout's labels rather than physical key positions.
 
 The mod warns about invalid shortcuts, duplicate bindings, and common browser-shortcut conflicts. These checks are best-effort because browser and operating-system bindings vary. Copy the current warnings from the browser console:
 
@@ -165,13 +165,13 @@ Diagnostics are off by default. Rule authors can inspect selector outcomes such 
 
 ## Security boundaries
 
-Site rules are local preferences. Imported rule sets must be a JSON object with at most 100 hostname entries. Host keys accept exact hostnames or a `*.` subdomain prefix; wildcard rules do not match the apex hostname. When multiple rules match, the longest matching key takes precedence.
+Site rules are local preferences. Imported rule sets must be a JSON object with at most 100 hostname entries. Host keys accept exact hostnames or a `*.` subdomain prefix; wildcard rules do not match the apex hostname. Hostnames are canonicalized (lowercased, trailing dot removed) when rules are matched and written by the current-site toggle. When multiple rules match, an exact-host rule takes precedence over a wildcard rule regardless of insertion order; otherwise the longest matching host takes precedence.
 
 Imports validate rule fields and types before changing preferences. Unknown rule fields, invalid host keys, malformed selector syntax, oversized selectors, invalid label arrays, unsupported option values, and malformed or cross-origin page templates reject the affected settings import. Selectors are limited to 512 characters; custom labels are limited to 80 characters each (up to 50 per direction); page templates are limited to 512 characters. Confidence thresholds must be integers from 50–150. Site-rule JSON in a preference is limited to 8192 characters. Rules already present in preferences are still sanitized and bounded when read.
 
-Custom page templates must contain exactly one `{page}` placeholder and resolve to the rule host's origin. Generated page numbers must be positive safe integers no greater than 1,000,000. Built-in numbered URL patterns reject page numbers below 1.
+Custom page templates must contain exactly one `{page}` placeholder and resolve to the rule host's origin. Generated page numbers must be positive safe integers no greater than 1,000,000. Built-in numbered URL patterns reject page numbers below 1 and values that are not safe integers.
 
-Navigation destinations are normalized against the current page URL. Only HTTP and HTTPS URLs are accepted; embedded username/password credentials are rejected, hostnames are canonicalized, and default ports are removed before self-navigation checks. Document-level `rel=next/prev` destinations are resolved against the document base URL. Hash-only navigation is handled separately according to the site's `hashMode`.
+Navigation destinations are normalized against the current page URL. Only HTTP and HTTPS URLs are accepted; embedded username/password credentials are rejected, hostnames are canonicalized, and default ports are removed before self-navigation checks. The same validation is applied to anchor pagination controls before they are clicked, a control that points back to the current page is not activated, and pagination does not run on non-HTTP(S) pages such as internal browser pages. Document-level `rel=next/prev` destinations are resolved against the document base URL. Hash-only navigation is handled separately according to the site's `hashMode`; verification polls the originating tab's document and reports an inconclusive result instead of guessing when that tab or document is gone or replaced.
 
 The mod rejects canonical self-navigation, repeated in-flight destinations, and an immediate return to the source of an unfinished navigation. This pending-navigation guard expires after 10 seconds and is cleared when the destination page is shown, so ordinary next/previous navigation remains available after load. The browser still controls network redirects; the mod does not rewrite server responses.
 

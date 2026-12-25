@@ -1,6 +1,6 @@
 "use strict";
 
-const MOD_VERSION = "0.27.0";
+const MOD_VERSION = "0.27.1";
 const PREF_BRANCH = "zen-page-skip.";
 const DEFAULT_NEXT_SHORTCUT = "Alt+]";
 const DEFAULT_PREVIOUS_SHORTCUT = "Alt+[";
@@ -23,9 +23,12 @@ const PAGE_PATTERNS = [
 function getPageNumberFromUrl(url) {
   for (const pattern of PAGE_PATTERNS) {
     const match = url.match(pattern.regex);
-    if (match) return Number.parseInt(match[match.length - 1], 10);
+    if (!match) continue;
+    const page = Number.parseInt(match[match.length - 1], 10);
+    if (Number.isSafeInteger(page) && page >= 1) return page;
   }
-  return getCustomPageTemplate(url)?.page ?? null;
+  const customPage = getCustomPageTemplate(url)?.page;
+  return Number.isSafeInteger(customPage) && customPage >= 1 ? customPage : null;
 }
 
 function validateNumberedFallback(currentUrl, targetUrl, document) {
@@ -68,7 +71,9 @@ function getNumberedPageUrl(url, direction) {
   for (const pattern of PAGE_PATTERNS) {
     const match = url.match(pattern.regex);
     if (!match) continue;
-    const nextPage = Number.parseInt(match[match.length - 1], 10) + direction;
+    const currentPage = Number.parseInt(match[match.length - 1], 10);
+    if (!Number.isSafeInteger(currentPage) || currentPage < 1) continue;
+    const nextPage = currentPage + direction;
     if (!Number.isSafeInteger(nextPage) || nextPage < 1) return null;
     const candidate = pattern.build(url, nextPage);
     return candidate !== url ? candidate : null;
@@ -104,7 +109,9 @@ function getCustomPageTemplate(url) {
     const expression = new RegExp("^" + escapeRegExp(parts[0]) + "(\\d+)" + escapeRegExp(parts[1]) + "$");
     const match = current.href.match(expression);
     if (!match) return null;
-    return { template, page: Number(match[1]), current };
+    const page = Number(match[1]);
+    if (!Number.isSafeInteger(page) || page < 1) return null;
+    return { template, page, current };
   } catch (error) {
     debugLog("custom-page-template-invalid", { reason: "invalid-url" });
     return null;
@@ -815,21 +822,40 @@ function matchesWords(text, words) {
   return words.includes(text);
 }
 
+const PAGINATION_CONTEXT_SELECTOR = 'nav[aria-label*="pagination" i], [role="navigation"][aria-label*="pagination" i], nav[class*="pagination" i], [role="navigation"][class*="pagination" i], [class*="pagination" i], [id*="pagination" i], [class*="pager" i], [id*="pager" i]';
+
 function isDisabled(element) {
-  return element.hasAttribute("disabled") ||
+  if (element.hasAttribute("disabled") ||
     element.hasAttribute("hidden") ||
     element.hidden === true ||
+    element.inert === true ||
     element.getAttribute("aria-hidden") === "true" ||
     element.getAttribute("aria-disabled") === "true" ||
     element.getAttribute("aria-current") === "page" ||
-    element.classList?.contains("disabled") === true ||
-    // Head <link rel="next"> / <link rel="prev"> elements are not rendered,
-    // but are valid and preferred pagination metadata.
-    (element.tagName?.toLowerCase() !== "link" && typeof element.getClientRects === "function" && element.getClientRects().length === 0);
+    element.classList?.contains("disabled") === true) return true;
+  try {
+    if (element.closest?.('[aria-hidden="true"], [inert]')) return true;
+  } catch (error) {
+    return true;
+  }
+  try {
+    const view = element.ownerDocument?.defaultView;
+    const style = typeof view?.getComputedStyle === "function" ? view.getComputedStyle(element) : null;
+    if (style && (style.visibility === "hidden" || style.visibility === "collapse" || style.display === "none")) return true;
+  } catch (error) {
+    return true;
+  }
+  // Head <link rel="next"> / <link rel="prev"> elements are not rendered,
+  // but are valid and preferred pagination metadata.
+  return element.tagName?.toLowerCase() !== "link" && typeof element.getClientRects === "function" && element.getClientRects().length === 0;
 }
 
 function isInPaginationContext(element) {
-  return Boolean(element.closest('nav[aria-label*="pagination" i], [role="navigation"][aria-label*="pagination" i], nav[class*="pagination"], [role="navigation"][class*="pagination"], [class*="pagination"], [id*="pagination"], [class*="pager"], [id*="pager"]'));
+  try {
+    return Boolean(element.closest?.(PAGINATION_CONTEXT_SELECTOR));
+  } catch (error) {
+    return false;
+  }
 }
 
 function isInExcludedWidgetContext(element) {
@@ -855,7 +881,13 @@ function isSafeNavigationControl(element, explicitlySelected = false) {
   if (destructive.some((word) => label === word || label.startsWith(word + " ") || label.endsWith(" " + word))) return false;
   if (tag === "a") {
     const href = element.getAttribute("href")?.trim();
-    return Boolean(href) && !/^(?:javascript|data|vbscript|mailto|tel|file|ftp):/i.test(href);
+    if (!href) return false;
+    // Reuse the same HTTP(S)-only, credential-free validation as direct
+    // navigation. The dummy base only applies when neither the element's
+    // document nor the current page provides a real base (unit-test mocks);
+    // jumpInternal() revalidates against the real current URL before click().
+    const base = element.ownerDocument?.baseURI || getCurrentUrl() || "https://zen-page-skip.invalid/";
+    return Boolean(normalizeNavigationUrl(href, base));
   }
   return (explicitlySelected || isInPaginationContext(element)) && element.getAttribute("type")?.toLowerCase() !== "submit";
 }
@@ -926,7 +958,7 @@ function isInfiniteScrollPage(document) {
 
 function hasExplicitPaginationContainer(document) {
   try {
-    return Boolean(document.querySelector('nav[aria-label*="pagination" i], [role="navigation"][aria-label*="pagination" i], nav[class*="pagination" i], [role="navigation"][class*="pagination" i], [class*="pagination" i], [id*="pagination" i], [class*="pager" i], [id*="pager" i]'));
+    return Boolean(document.querySelector(PAGINATION_CONTEXT_SELECTOR));
   } catch (error) {
     return false;
   }
@@ -940,6 +972,8 @@ function shouldSkipInfiniteScroll(document, siteRule, direction = 1) {
 }
 
 function findPaginationControl(direction) {
+  const currentUrl = getCurrentUrl();
+  if (currentUrl && !normalizeNavigationUrl(currentUrl)) return null;
   const document = getPageDocument();
   if (!document) return null;
 
@@ -1071,9 +1105,16 @@ function showNativeToast(message, duration) {
   }
 }
 
+window.addEventListener("unload", () => {
+  toastGeneration++;
+}, { once: true });
+
 function showToast(message) {
   try {
-    if (!getToastEnabled()) return;
+    if (!getToastEnabled()) {
+      toastGeneration++;
+      return;
+    }
     const duration = getToastDuration();
     if (showNativeToast(message, duration)) return;
     showNotificationToast(message, duration);
@@ -1126,9 +1167,29 @@ function monitorHashContentChange(beforeSignature, tab, originatingDocument) {
   showToast("Checking hash-based pagination");
   let attempts = 0;
   const verify = () => {
-    const browser = tab?.linkedBrowser;
-    if (!browser || browser.contentDocument !== originatingDocument) return;
-    const afterSignature = getPageContentSignature(originatingDocument);
+    let browser = null;
+    try {
+      browser = tab?.linkedBrowser;
+    } catch (error) {
+      browser = null;
+    }
+    let currentDocument = null;
+    try {
+      currentDocument = browser?.contentDocument;
+    } catch (error) {
+      currentDocument = null;
+    }
+    if (!browser || !originatingDocument || currentDocument !== originatingDocument) {
+      showToast("Hash verification unavailable");
+      return;
+    }
+    let afterSignature;
+    try {
+      afterSignature = getPageContentSignature(originatingDocument);
+    } catch (error) {
+      showToast("Hash verification unavailable");
+      return;
+    }
     if (afterSignature !== beforeSignature) {
       showToast("Page content updated");
       return;
@@ -1153,7 +1214,8 @@ function navigateHashTarget(tab, targetUrl, mode) {
   } catch (error) {
     return false;
   }
-  const beforeSignature = getPageContentSignature(browser.contentDocument || contentWindow.document);
+  const originatingDocument = browser.contentDocument || contentWindow.document;
+  const beforeSignature = getPageContentSignature(originatingDocument);
   try {
     contentWindow.location.hash = target.hash;
   } catch (error) {
@@ -1163,7 +1225,7 @@ function navigateHashTarget(tab, targetUrl, mode) {
   if (mode === "allow") {
     showToast("Fragment changed; page content may not have changed");
   } else {
-    monitorHashContentChange(beforeSignature, tab, browser.contentDocument || contentWindow.document);
+    monitorHashContentChange(beforeSignature, tab, originatingDocument);
   }
   return true;
 }
@@ -1322,6 +1384,10 @@ function jumpToPageInternal() {
     showToast("No active page");
     return;
   }
+  if (!normalizeNavigationUrl(url)) {
+    showToast("Pagination is not supported on this page");
+    return;
+  }
   if (isSiteDisabled(url)) {
     showToast("Zen Page Skip disabled on this site");
     return;
@@ -1417,6 +1483,12 @@ function jumpInternal(direction) {
     return;
   }
 
+  if (!normalizeNavigationUrl(url)) {
+    debugLog("navigation-aborted", { reason: "unsupported-page" });
+    showToast("Pagination is not supported on this page");
+    return;
+  }
+
   if (isSiteDisabled(url)) {
     debugLog("navigation-aborted", { reason: "site-disabled" });
     showToast("Zen Page Skip disabled on this site");
@@ -1465,9 +1537,13 @@ function jumpInternal(direction) {
     const label = normalizedText(control) || "pagination control";
     const href = control.getAttribute("href");
     const targetDescription = href ? describeControlTarget(href, url, label) : label;
-    const controlTarget = href ? normalizeNavigationUrl(href, url) : null;
+    const controlTarget = href ? normalizeNavigationUrl(href, document?.baseURI || url) : null;
     if (href && !controlTarget) {
       showToast("Unsafe pagination destination blocked");
+      return;
+    }
+    if (controlTarget && controlTarget === normalizeNavigationUrl(url)) {
+      showToast("Pagination control points to the current page");
       return;
     }
     const hashOnly = controlTarget ? isHashOnlyNavigation(url, controlTarget) : false;
@@ -1486,7 +1562,7 @@ function jumpInternal(direction) {
       control.click();
       if (hashOnly) {
         if (hashMode === "allow") showToast("Fragment changed; page content may not have changed");
-        else monitorHashContentChange(beforeHashSignature);
+        else monitorHashContentChange(beforeHashSignature, tab, document);
       } else {
         showToast(direction === 1 ? "Going to next page" : "Going to previous page");
       }
@@ -1552,8 +1628,14 @@ function explainPagination(direction = 1) {
   const url = getCurrentUrl();
   const normalizedUrl = normalizeNavigationUrl(url);
   const directionName = direction === 1 ? "next" : "previous";
-  if (!tab || !normalizedUrl) {
+  if (!tab || !url) {
     return { success: false, direction: directionName, method: null, target: null, reason: "no-active-page", matchedRule: null };
+  }
+  if (!normalizedUrl) {
+    return { success: false, direction: directionName, method: null, target: null, reason: "unsupported-page", matchedRule: null };
+  }
+  if (isCurrentTabPaused()) {
+    return { success: false, direction: directionName, method: null, target: null, reason: "tab-paused", matchedRule: null };
   }
   if (isSiteDisabled(normalizedUrl)) {
     return { success: false, direction: directionName, method: null, target: null, reason: "site-disabled", matchedRule: null };
@@ -1593,7 +1675,7 @@ function explainPagination(direction = 1) {
   const control = action === "url" ? null : findPaginationControl(direction);
   if (control) {
     const href = control.getAttribute("href");
-    const target = href ? normalizeNavigationUrl(href, normalizedUrl) : null;
+    const target = href ? normalizeNavigationUrl(href, document?.baseURI || normalizedUrl) : null;
     if (href && !target) {
       return { success: false, direction: directionName, method: null, target: null, reason: "unsafe-control-target", matchedRule };
     }
@@ -1602,6 +1684,9 @@ function explainPagination(direction = 1) {
       try {
         if (document.querySelector(selector) === control) method = "site-selector";
       } catch (error) {}
+    }
+    if (target && target === normalizedUrl) {
+      return { success: false, direction: directionName, method, target, action: "click", hashOnly: false, reason: "self-navigation", matchedRule };
     }
     const hashOnly = target ? isHashOnlyNavigation(normalizedUrl, target) : false;
     if (hashOnly && siteRule?.hashMode === "disable") {
@@ -1653,14 +1738,30 @@ function toggleCurrentSite() {
     return false;
   }
 
-  const currentRule = getSiteRule(url);
-  const enabled = currentRule?.enabled === false;
-  const existing = rules[hostname];
-  if (existing !== undefined && (!existing || typeof existing !== "object" || Array.isArray(existing))) {
-    showToast("Could not toggle this site's pagination; check its site rules");
+  if (!hostname) {
+    showToast("Pagination is not supported on this page");
     return false;
   }
-  rules[hostname] = { ...(existing || {}), enabled };
+  const currentRule = getSiteRule(url);
+  const enabled = currentRule?.enabled === false;
+  // Merge any exact-host keys that canonicalize to this hostname (for
+  // example "EXAMPLE.test." or "example.test.") so writing the canonical
+  // key does not lose settings or leave a duplicate rule that could win
+  // precedence. Wildcard keys are intentionally left untouched: toggling
+  // while a wildcard rule applies creates an exact-host override.
+  let existing = {};
+  for (const key of Object.keys(rules)) {
+    if (key.startsWith("*.")) continue;
+    if (canonicalizeHostname(key) !== hostname) continue;
+    const value = rules[key];
+    if (!value || typeof value !== "object" || Array.isArray(value)) {
+      showToast("Could not toggle this site's pagination; check its site rules");
+      return false;
+    }
+    existing = { ...existing, ...value };
+    delete rules[key];
+  }
+  rules[hostname] = { ...existing, enabled };
   const serialized = JSON.stringify(rules);
   if (serialized.length > 8192) {
     showToast("Site rules are full; remove an old rule before toggling this site");
@@ -1682,14 +1783,40 @@ function isEditable(target) {
   if (!target) return false;
   if (target.ownerDocument?.designMode?.toLowerCase() === "on") return true;
   try {
-    if (target.closest?.('[aria-hidden="true"], [inert], [hidden]')) return true;
     const editable = target.closest?.("[contenteditable]");
-    if (editable && editable.getAttribute("contenteditable")?.toLowerCase() !== "false") return true;
+    if (editable && editable.getAttribute?.("contenteditable")?.toLowerCase() !== "false") return true;
   } catch (error) {
     return true;
   }
   const tag = target.tagName?.toLowerCase();
   return tag === "input" || tag === "textarea" || tag === "select";
+}
+
+function isInHiddenContext(target) {
+  if (!target) return false;
+  try {
+    return Boolean(target.closest?.('[aria-hidden="true"], [inert], [hidden]'));
+  } catch (error) {
+    return true;
+  }
+}
+
+const SUPPORTED_NAMED_KEYS = new Set([
+  "escape", "enter", "tab", "backspace", "delete", "insert", "home", "end",
+  "pageup", "pagedown", "arrowleft", "arrowright", "arrowup", "arrowdown",
+  "capslock", "numlock", "scrolllock", "pause", "printscreen", "contextmenu"
+]);
+
+function isSupportedShortcutKey(key) {
+  if (!key) return false;
+  if (key.length === 1) return true;
+  if (SUPPORTED_NAMED_KEYS.has(key)) return true;
+  const fnMatch = /^f(\d{1,2})$/.exec(key);
+  if (fnMatch) {
+    const number = Number(fnMatch[1]);
+    return number >= 1 && number <= 24;
+  }
+  return false;
 }
 
 function parseShortcut(shortcut) {
@@ -1716,6 +1843,7 @@ function parseShortcut(shortcut) {
   };
   parsed.key = aliases[parts.at(-1)] || parts.at(-1);
   if (["ctrl", "control", "alt", "option", "shift", "meta", "cmd", "command", "super", "win", "windows"].includes(parsed.key)) return null;
+  if (!isSupportedShortcutKey(parsed.key)) return null;
   return parsed;
 }
 
@@ -1769,7 +1897,12 @@ window.addEventListener("unload", () => {
 function matches(event, shortcut) {
   const parsed = parseShortcut(shortcut);
   if (!parsed) return false;
-  const eventKey = event.key?.toLowerCase();
+  let eventKey = event.key?.toLowerCase();
+  const eventAliases = {
+    esc: "escape", return: "enter", spacebar: " ", space: " ",
+    left: "arrowleft", right: "arrowright", up: "arrowup", down: "arrowdown"
+  };
+  if (eventKey && eventAliases[eventKey]) eventKey = eventAliases[eventKey];
   const keyMatches = eventKey === parsed.key ||
     (parsed.key === "]" && event.code === "BracketRight") ||
     (parsed.key === "[" && event.code === "BracketLeft");
@@ -1781,7 +1914,7 @@ function matches(event, shortcut) {
 }
 
 function onKeyDown(event) {
-  if (event.isComposing || event.keyCode === 229 || isEditable(event.target)) return;
+  if (event.isComposing || event.keyCode === 229 || isEditable(event.target) || isInHiddenContext(event.target)) return;
 
   const shortcuts = getShortcuts();
 

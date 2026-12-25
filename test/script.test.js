@@ -1211,7 +1211,7 @@ test("creates an opt-in troubleshooting report with version and sanitized local 
   vm.runInContext("debugLog('candidate-scored',{label:'Private page heading',target:'https://secret.example/page?token=abc',tag:'A',score:90,threshold:70,accepted:true})",context);
   const report=JSON.parse(vm.runInContext("createTroubleshootingReport()",context));
   assert.equal(report.product,"Zen Page Skip");
-  assert.equal(report.version,"0.27.0");
+  assert.equal(report.version,"0.27.1");
   assert.deepEqual(JSON.parse(JSON.stringify(report.browser)),{name:"Zen Browser",version:"1.99"});
   assert.equal(report.diagnostics.length,1);
   assert.equal(report.privacy.pageContentIncluded,false);
@@ -1333,4 +1333,527 @@ test("infinite-scroll overrides are direction-aware",()=>{
   const rule={nextSelector:"a.next"};
   assert.equal(vm.runInContext("shouldSkipInfiniteScroll({},rule,1)",Object.assign(context,{rule})),false);
   assert.equal(vm.runInContext("shouldSkipInfiniteScroll({},rule,-1)",Object.assign(context,{rule})),true);
+});
+
+test("path pagination rejects zero and unsafe page values consistently (#47)",()=>{
+  const {context}=load();
+  assert.equal(vm.runInContext("getNumberedPageUrl('https://example.test/page/3',-1)",context),"https://example.test/page/2");
+  assert.equal(vm.runInContext("getNumberedPageUrl('https://example.test/page/1',-1)",context),null);
+  assert.equal(vm.runInContext("getSpecificPageUrl('https://example.test/page/3',5)",context),"https://example.test/page/5");
+  assert.equal(vm.runInContext("getPageNumberFromUrl('https://example.test/page/0')",context),null);
+  assert.equal(vm.runInContext("getNumberedPageUrl('https://example.test/page/0',1)",context),null);
+  assert.equal(vm.runInContext("getPageNumberFromUrl('https://example.test/page/999999999999999999999')",context),null);
+  assert.equal(vm.runInContext("getNumberedPageUrl('https://example.test/page/999999999999999999999',1)",context),null);
+  assert.equal(vm.runInContext("getPageNumberFromUrl('https://example.test/?page=3')",context),3);
+  assert.equal(vm.runInContext("getNumberedPageUrl('https://example.test/?page=3',1)",context),"https://example.test/?page=4");
+});
+
+test("wildcard site-rule imports round-trip and reject malformed forms (#48)",()=>{
+  const {context}=load();
+  context.document={createElement:()=>({matches:()=>true})};
+  const valid=(rules)=>vm.runInContext("validateImportedSiteRules(value)",Object.assign(context,{value:JSON.stringify(rules)}));
+  assert.equal(valid({"*.example.test":{action:"click",nextSelector:"a.next"}}),true);
+  assert.equal(valid({"*.a.example.test":{enabled:true}}),true);
+  assert.equal(valid({"*.EXAMPLE.TEST":{enabled:true}}),true);
+  assert.equal(valid({"example.test":{enabled:true}}),true);
+  for(const bad of ["*.","*example.test","**.example.test","foo.*.example.test","*.example..test","*.*.example.test","*.exa_mple.test","*.example.test.","-bad.example.test","bad-.example.test"]){
+    assert.equal(valid({[bad]:{enabled:true}}),false,bad);
+  }
+  const stored=JSON.stringify({"*.example.test":{action:"click",nextSelector:"a.next"}});
+  context.Services.prefs.getStringPref=(name,fallback)=>name.endsWith("site-rules")?stored:fallback;
+  const snapshot=JSON.parse(vm.runInContext("exportSettings()",context));
+  assert.equal(snapshot.settings["site-rules"],stored);
+  assert.equal(vm.runInContext("validateImportedSiteRules(snapshot)",Object.assign(context,{snapshot:snapshot.settings["site-rules"]})),true);
+  assert.equal(vm.runInContext("getSiteRule('https://a.b.example.test/page/1').action",context),"click");
+});
+
+test("site-rule precedence is insertion-order independent and canonical (#50)",()=>{
+  const orders=[
+    {"*.example.test":{action:"url"},"shop.example.test":{action:"click"}},
+    {"shop.example.test":{action:"click"},"*.example.test":{action:"url"}}
+  ];
+  for(const rules of orders){
+    const {context}=load();
+    context.Services.prefs.getStringPref=(name,fallback)=>name.endsWith("site-rules")?JSON.stringify(rules):fallback;
+    assert.equal(vm.runInContext("getSiteRule('https://shop.example.test/page/1').action",context),"click");
+    assert.equal(vm.runInContext("getMatchedSiteRulePattern('https://shop.example.test/page/1')",context),"shop.example.test");
+    assert.equal(vm.runInContext("getSiteRule('https://a.example.test/page/1').action",context),"url");
+    assert.equal(vm.runInContext("getSiteRule('https://example.test/page/1')",context),null);
+  }
+  const {context}=load();
+  context.Services.prefs.getStringPref=(name,fallback)=>name.endsWith("site-rules")
+    ? JSON.stringify({"*.example.test":{action:"url"},"a.example.test":{action:"click"},"EXAMPLE.test.":{action:"click",nextSelector:"a.top"}})
+    : fallback;
+  assert.equal(vm.runInContext("getSiteRule('https://a.example.test/page/1').action",context),"click");
+  assert.equal(vm.runInContext("getSiteRule('https://deep.sub.example.test/page/1').action",context),"url");
+  assert.equal(vm.runInContext("getSiteRule('https://example.test/page/1').action",context),"click");
+  assert.equal(vm.runInContext("getSiteRule('https://EXAMPLE.test./page/1').nextSelector",context),"a.top");
+});
+
+test("current-site toggle merges canonical duplicate keys without losing settings (#50)",()=>{
+  const {context}=load();
+  let stored=JSON.stringify({"example.test.":{nextSelector:"a.next",enabled:true}});
+  context.window.gBrowser={selectedTab:{linkedBrowser:{currentURI:{spec:"https://example.test./page/1"}}}};
+  context.Services.prefs.getStringPref=(name,fallback)=>name.endsWith("site-rules")?stored:fallback;
+  context.Services.prefs.setStringPref=(_name,value)=>{stored=value};
+  context.Services.prefs.getBoolPref=()=>false;
+  assert.equal(vm.runInContext("toggleCurrentSite()",context),true);
+  let rules=JSON.parse(stored);
+  assert.deepEqual(Object.keys(rules),["example.test"]);
+  assert.equal(rules["example.test"].enabled,false);
+  assert.equal(rules["example.test"].nextSelector,"a.next");
+  assert.equal(vm.runInContext("getSiteRule('https://example.test/page/1').enabled",context),false);
+  assert.equal(vm.runInContext("toggleCurrentSite()",context),true);
+  rules=JSON.parse(stored);
+  assert.equal(rules["example.test"].enabled,true);
+  assert.equal(rules["example.test"].nextSelector,"a.next");
+});
+
+test("unsafe and credential-bearing control destinations are never clicked (#49)",()=>{
+  const unsafe=["mailto:next@example.test","tel:+12345","file:///etc/passwd","ftp://example.test/page/2","blob:https://example.test/123","javascript:alert(1)","java\tscript:alert(1)","data:text/html,unsafe","vbscript:msgbox","https://user:pass@example.test/page/2","//user:pass@example.test/page/2","http://user@example.test/page/2","https://[invalid"];
+  for(const href of unsafe){
+    let clicked=0;
+    const control=el({text:"Next",attrs:{href},pagination:true});
+    control.click=()=>{clicked++};
+    const document={querySelector:()=>null,querySelectorAll:()=>[control]};
+    const browser={currentURI:{spec:"https://example.test/article"},contentDocument:document};
+    const {context}=load({gBrowser:{selectedTab:{linkedBrowser:browser}}});
+    context.Services.prefs.getBoolPref=()=>false;
+    assert.equal(vm.runInContext("isSafeNavigationControl(control)",Object.assign(context,{control})),false,href);
+    vm.runInContext("jump(1)",context);
+    assert.equal(clicked,0,href);
+  }
+  let clicked=0;
+  const safe=el({text:"Next",attrs:{href:"/page/2"},pagination:true});
+  safe.click=()=>{clicked++};
+  const document={querySelector:()=>null,querySelectorAll:()=>[safe]};
+  const browser={currentURI:{spec:"https://example.test/article"},contentDocument:document};
+  const {context}=load({gBrowser:{selectedTab:{linkedBrowser:browser}}});
+  context.Services.prefs.getBoolPref=()=>false;
+  vm.runInContext("jump(1)",context);
+  assert.equal(clicked,1);
+});
+
+test("same-document fragment controls still click and verify against their document (#49,#51)",()=>{
+  const messages=[],callbacks=[];
+  let clicked=0;
+  const control=el({text:"Next",attrs:{href:"#page=2"},pagination:true});
+  control.click=()=>{clicked++};
+  const document={body:{innerText:"old page"},querySelector:()=>null,querySelectorAll:()=>[control]};
+  const browser={currentURI:{spec:"https://example.test/archive#page=1"},contentDocument:document};
+  const {context}=load({gBrowser:{selectedTab:{linkedBrowser:browser}}});
+  context.Services.prefs.getBoolPref=()=>false;
+  context.window.setTimeout=(fn)=>{callbacks.push(fn)};
+  vm.runInContext("showToast = (message) => toastMessages.push(message)",Object.assign(context,{toastMessages:messages}));
+  vm.runInContext("jump(1)",context);
+  assert.equal(clicked,1);
+  document.body.innerText="new page";
+  while(callbacks.length) callbacks.shift()();
+  assert.equal(messages.includes("Page content updated"),true);
+});
+
+test("pagination controls are not scanned or activated on internal pages (#49)",()=>{
+  let queries=0,clicked=0;
+  const button=el({tagName:"BUTTON",text:"Next",pagination:true});
+  button.click=()=>{clicked++};
+  const document={querySelector:()=>{queries++;return null},querySelectorAll:()=>{queries++;return [button]}};
+  const browser={currentURI:{spec:"about:config"},contentDocument:document};
+  const {context}=load({gBrowser:{selectedTab:{linkedBrowser:browser}}});
+  context.Services.prefs.getBoolPref=()=>false;
+  assert.equal(vm.runInContext("findPaginationControl(1)",context),null);
+  assert.equal(queries,0);
+  const explained=vm.runInContext("explainPagination(1)",context);
+  assert.equal(explained.success,false);
+  assert.equal(explained.reason,"unsupported-page");
+  vm.runInContext("jump(1)",context);
+  assert.equal(clicked,0);
+  assert.equal(queries,0);
+});
+
+test("hash verification is bound to the originating tab and document (#51)",()=>{
+  // Tab switch: switching away must not make verification inspect the new tab.
+  {
+    const messages=[],callbacks=[];
+    const docA={body:{innerText:"alpha page"}};
+    const browserA={contentWindow:{location:{hash:"#page=1"}},contentDocument:docA};
+    const browserB={contentWindow:{location:{hash:"#other"}},contentDocument:{body:{innerText:"beta page"}}};
+    const tabA={linkedBrowser:browserA},tabB={linkedBrowser:browserB};
+    const {context}=load({gBrowser:{selectedTab:tabA}});
+    context.window.setTimeout=(fn)=>{callbacks.push(fn)};
+    vm.runInContext("showToast = (message) => toastMessages.push(message)",Object.assign(context,{toastMessages:messages}));
+    vm.runInContext("navigateHashTarget(tab,'https://x.test/p#page=2','verify')",Object.assign(context,{tab:tabA}));
+    context.window.gBrowser.selectedTab=tabB;
+    docA.body.innerText="alpha page updated";
+    while(callbacks.length) callbacks.shift()();
+    assert.equal(messages.includes("Page content updated"),true);
+    assert.equal(messages.includes("Fragment changed, but page content did not update"),false);
+  }
+  // Delayed update: unchanged first polls keep polling, later change is seen.
+  {
+    const messages=[],callbacks=[];
+    const doc={body:{innerText:"before"}};
+    const browser={contentWindow:{location:{hash:"#page=1"}},contentDocument:doc};
+    const {context}=load({gBrowser:{selectedTab:{linkedBrowser:browser}}});
+    context.window.setTimeout=(fn)=>{callbacks.push(fn)};
+    vm.runInContext("showToast = (message) => toastMessages.push(message)",Object.assign(context,{toastMessages:messages}));
+    vm.runInContext("navigateHashTarget(tab,'https://x.test/p#page=2','verify')",Object.assign(context,{tab:{linkedBrowser:browser}}));
+    callbacks.shift()();
+    callbacks.shift()();
+    assert.equal(messages.includes("Page content updated"),false);
+    doc.body.innerText="after delay";
+    while(callbacks.length) callbacks.shift()();
+    assert.equal(messages.includes("Page content updated"),true);
+  }
+});
+
+test("hash verification is inconclusive when the tab or document is gone (#51)",()=>{
+  for(const mutate of ["replaced","closed"]){
+    const messages=[],callbacks=[];
+    const doc={body:{innerText:"before"}};
+    const browser={contentWindow:{location:{hash:"#page=1"}},contentDocument:doc};
+    const tab={linkedBrowser:browser};
+    const {context}=load({gBrowser:{selectedTab:tab}});
+    context.window.setTimeout=(fn)=>{callbacks.push(fn)};
+    vm.runInContext("showToast = (message) => toastMessages.push(message)",Object.assign(context,{toastMessages:messages}));
+    vm.runInContext("navigateHashTarget(tab,'https://x.test/p#page=2','verify')",Object.assign(context,{tab}));
+    if(mutate==="replaced") browser.contentDocument={body:{innerText:"replacement"}};
+    else tab.linkedBrowser=undefined;
+    while(callbacks.length) callbacks.shift()();
+    assert.equal(messages.includes("Hash verification unavailable"),true,mutate);
+    assert.equal(messages.includes("Page content updated"),false,mutate);
+    assert.equal(messages.includes("Fragment changed, but page content did not update"),false,mutate);
+  }
+});
+
+test("hash content signatures detect same-length changes beyond 4096 characters (#51)",()=>{
+  const {context}=load();
+  const before={body:{innerText:"a".repeat(5000)}};
+  const after={body:{innerText:"a".repeat(4999)+"b"}};
+  const same={body:{innerText:"a".repeat(5000)}};
+  assert.notEqual(
+    vm.runInContext("getPageContentSignature(before)",Object.assign(context,{before})),
+    vm.runInContext("getPageContentSignature(after)",Object.assign(context,{after}))
+  );
+  assert.equal(
+    vm.runInContext("getPageContentSignature(before)",Object.assign(context,{before})),
+    vm.runInContext("getPageContentSignature(same)",Object.assign(context,{same}))
+  );
+});
+
+test("stale async native toast responses never replace newer feedback (#52)",async()=>{
+  const makeRig=()=>{
+    const label={textContent:"",removeAttribute(){}};
+    const toast={_messageId:"zen-page-skip-toast",querySelector:()=>label};
+    const container={children:[toast]};
+    const pendings=[];
+    let fallbacks=0;
+    const box={PRIORITY_INFO_MEDIUM:1,getNotificationWithValue:()=>null,appendNotification:()=>{fallbacks++;return {close(){}}}};
+    const {context}=load({gBrowser:{getNotificationBox:()=>box}});
+    context.document={getElementById:()=>container};
+    context.window.gZenUIManager={showToast:()=>{let resolve,reject;const promise=new Promise((res,rej)=>{resolve=res;reject=rej});pendings.push({resolve,reject});return promise}};
+    context.Services.prefs.getBoolPref=()=>true;
+    context.Services.prefs.getIntPref=()=>1800;
+    return {context,label,pendings,fallbackCount:()=>fallbacks};
+  };
+  const flush=async()=>{await Promise.resolve();await Promise.resolve();await Promise.resolve()};
+  {
+    const rig=makeRig();
+    vm.runInContext("showToast('A')",rig.context);
+    vm.runInContext("showToast('B')",rig.context);
+    assert.equal(rig.label.textContent,"B");
+    rig.pendings[1].resolve();
+    await flush();
+    rig.pendings[0].resolve();
+    await flush();
+    assert.equal(rig.label.textContent,"B");
+    assert.equal(rig.fallbackCount(),0);
+  }
+  {
+    const rig=makeRig();
+    vm.runInContext("showToast('A')",rig.context);
+    vm.runInContext("showToast('B')",rig.context);
+    rig.pendings[1].resolve();
+    await flush();
+    rig.pendings[0].reject(Error("late failure"));
+    await flush();
+    assert.equal(rig.label.textContent,"B");
+    assert.equal(rig.fallbackCount(),0);
+  }
+  {
+    const rig=makeRig();
+    vm.runInContext("showToast('current')",rig.context);
+    rig.pendings[0].reject(Error("host failure"));
+    await flush();
+    assert.equal(rig.fallbackCount(),1);
+  }
+});
+
+test("pending native toasts are ignored after window unload (#52)",async()=>{
+  const label={textContent:"",removeAttribute(){}};
+  const toast={_messageId:"zen-page-skip-toast",querySelector:()=>label};
+  const container={children:[toast]};
+  const unloads=[];
+  let rejectPending=null,fallbacks=0;
+  const box={PRIORITY_INFO_MEDIUM:1,getNotificationWithValue:()=>null,appendNotification:()=>{fallbacks++;return {close(){}}}};
+  const {context}=load({
+    addEventListener:(name,callback)=>{if(name==="unload")unloads.push(callback)},
+    removeEventListener:()=>{},
+    gBrowser:{getNotificationBox:()=>box}
+  });
+  context.document={getElementById:()=>container};
+  context.window.gZenUIManager={showToast:()=>new Promise((_resolve,reject)=>{rejectPending=reject})};
+  context.Services.prefs.getBoolPref=()=>true;
+  context.Services.prefs.getIntPref=()=>1800;
+  vm.runInContext("showToast('pending')",context);
+  for(const callback of unloads) callback();
+  rejectPending(Error("late failure"));
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(fallbacks,0);
+});
+
+test("infinite-scroll safeguards recognize pagination containers consistently (#53)",()=>{
+  const makeDoc=({feed,explicit})=>({querySelector:(selector)=>{
+    if(selector.includes('[role="feed"]')) return feed?{}:null;
+    if(selector.includes("pagination")||selector.includes("pager")) return explicit?{}:null;
+    return null;
+  }});
+  const {context}=load();
+  const cases=[
+    vm.runInContext("shouldSkipInfiniteScroll(document,null,1)",Object.assign(context,{document:makeDoc({feed:true,explicit:true})})),
+    vm.runInContext("shouldSkipInfiniteScroll(document,null,-1)",Object.assign(context,{document:makeDoc({feed:true,explicit:true})})),
+    vm.runInContext("shouldSkipInfiniteScroll(document,null,1)",Object.assign(context,{document:makeDoc({feed:true,explicit:false})}))
+  ];
+  assert.deepEqual(cases,[false,false,true]);
+  const prevOnly={previousSelector:"a.prev"};
+  assert.equal(vm.runInContext("shouldSkipInfiniteScroll(document,rule,1)",Object.assign(context,{document:makeDoc({feed:true,explicit:false}),rule:prevOnly})),true);
+  assert.equal(vm.runInContext("shouldSkipInfiniteScroll(document,rule,-1)",Object.assign(context,{document:makeDoc({feed:true,explicit:false}),rule:prevOnly})),false);
+  assert.equal(vm.runInContext("shouldSkipInfiniteScroll(document,rule,-1)",Object.assign(context,{document:makeDoc({feed:true,explicit:false}),rule:{infiniteScroll:"allow"}})),false);
+  const upper={closest:(selector)=>selector.includes('[class*="pagination" i]')?{}:null};
+  assert.equal(vm.runInContext("isInPaginationContext(upper)",Object.assign(context,{upper})),true);
+});
+
+test("per-site action mode is authoritative over rel links in execution and inspector (#54)",()=>{
+  const makeRig=(action,{withRel,withControl})=>{
+    let clicked=0,loaded=null;
+    const relLink={tagName:"LINK",getAttribute:(name)=>({rel:"next",href:"/page/2"})[name]??null,hasAttribute:()=>false,classList:{contains:()=>false},getClientRects:()=>[]};
+    const control=el({text:"Next",attrs:{href:"/chapter/2"},pagination:true});
+    control.click=()=>{clicked++};
+    const document={
+      querySelector:()=>null,
+      querySelectorAll:(selector)=>selector==="link[rel]"?(withRel?[relLink]:[]):(withControl?[control]:[])
+    };
+    const browser={currentURI:{spec:"https://example.test/article"},contentDocument:document,loadURI:(uri)=>{loaded=uri}};
+    const {context}=load({gBrowser:{selectedTab:{linkedBrowser:browser}}});
+    context.Services.prefs.getBoolPref=()=>false;
+    context.Services.prefs.getStringPref=(name,fallback)=>name.endsWith("site-rules")
+      ? JSON.stringify({"example.test":{action}})
+      : fallback;
+    return {context,clickedCount:()=>clicked,loaded:()=>loaded};
+  };
+  const rows=[
+    {action:"click",withRel:true,withControl:true,method:"automatic-control",clicked:1,loaded:null},
+    {action:"click",withRel:true,withControl:false,method:null,clicked:0,loaded:null},
+    {action:"click",withRel:false,withControl:true,method:"automatic-control",clicked:1,loaded:null},
+    {action:"url",withRel:true,withControl:true,method:"document-rel",clicked:0,loaded:"https://example.test/page/2"},
+    {action:"url",withRel:false,withControl:true,method:null,clicked:0,loaded:null},
+    {action:"auto",withRel:true,withControl:true,method:"document-rel",clicked:0,loaded:"https://example.test/page/2"},
+    {action:"auto",withRel:false,withControl:true,method:"automatic-control",clicked:1,loaded:null}
+  ];
+  for(const row of rows){
+    const rig=makeRig(row.action,row);
+    const explained=vm.runInContext("explainPagination(1)",rig.context);
+    if(row.method){
+      assert.equal(explained.success,true,JSON.stringify(row));
+      assert.equal(explained.method,row.method,JSON.stringify(row));
+    }else{
+      assert.equal(explained.success,false,JSON.stringify(row));
+    }
+    vm.runInContext("jump(1)",rig.context);
+    assert.equal(rig.clickedCount(),row.clicked,JSON.stringify(row));
+    assert.equal(rig.loaded(),row.loaded,JSON.stringify(row));
+  }
+});
+
+test("inspector honors hash restrictions for rel, control, and numbered paths (#55)",()=>{
+  const makeRig=(kind)=>{
+    let clicked=0,loaded=null;
+    const browser={currentURI:{spec:"https://example.test/archive#page=1"},contentDocument:null,contentWindow:{location:{hash:"#page=1"}},loadURI:(uri)=>{loaded=uri}};
+    let document;
+    if(kind==="rel"){
+      const relLink={tagName:"LINK",getAttribute:(name)=>({rel:"next",href:"#page=2"})[name]??null,hasAttribute:()=>false,classList:{contains:()=>false},getClientRects:()=>[]};
+      document={querySelector:()=>null,querySelectorAll:(sel)=>sel==="link[rel]"?[relLink]:[]};
+    }else if(kind==="control"){
+      const control=el({text:"Next",attrs:{href:"#page=2"},pagination:true});
+      control.click=()=>{clicked++};
+      document={body:{innerText:"page"},querySelector:()=>null,querySelectorAll:()=>[control]};
+    }else{
+      document={querySelector:()=>null,querySelectorAll:()=>[]};
+    }
+    browser.contentDocument=document;
+    const {context}=load({gBrowser:{selectedTab:{linkedBrowser:browser}}});
+    context.Services.prefs.getBoolPref=()=>false;
+    context.Services.prefs.getStringPref=(name,fallback)=>name.endsWith("site-rules")
+      ? JSON.stringify({"example.test":{hashMode:"disable"}})
+      : fallback;
+    return {context,browser,clickedCount:()=>clicked,loaded:()=>loaded};
+  };
+  for(const kind of ["rel","control","numbered"]){
+    const rig=makeRig(kind);
+    const explained=vm.runInContext("explainPagination(1)",rig.context);
+    assert.equal(explained.success,false,kind);
+    assert.equal(explained.reason,"hash-pagination-disabled",kind);
+    vm.runInContext("jump(1)",rig.context);
+    assert.equal(rig.clickedCount(),0,kind);
+    assert.equal(rig.loaded(),null,kind);
+    assert.equal(rig.browser.contentWindow.location.hash,"#page=1",kind);
+  }
+});
+
+test("inspector does not report success for self, paused, or unsafe targets (#55)",()=>{
+  {
+    let clicked=0;
+    const control=el({text:"Next",attrs:{href:"https://example.test/page/1"},pagination:true});
+    control.click=()=>{clicked++};
+    const document={querySelector:()=>null,querySelectorAll:()=>[control]};
+    const browser={currentURI:{spec:"https://example.test/page/1"},contentDocument:document};
+    const {context}=load({gBrowser:{selectedTab:{linkedBrowser:browser}}});
+    context.Services.prefs.getBoolPref=()=>false;
+    const explained=vm.runInContext("explainPagination(1)",context);
+    assert.equal(explained.success,false);
+    assert.equal(explained.reason,"self-navigation");
+    vm.runInContext("jump(1)",context);
+    assert.equal(clicked,0);
+  }
+  {
+    let clicked=0;
+    const control=el({text:"Next",attrs:{href:"/page/2"},pagination:true});
+    control.click=()=>{clicked++};
+    const document={querySelector:()=>null,querySelectorAll:()=>[control]};
+    const browser={currentURI:{spec:"https://example.test/page/1"},contentDocument:document};
+    const {context}=load({gBrowser:{selectedTab:{linkedBrowser:browser}}});
+    context.Services.prefs.getBoolPref=()=>false;
+    vm.runInContext("toggleCurrentTabPause()",context);
+    const explained=vm.runInContext("explainPagination(1)",context);
+    assert.equal(explained.success,false);
+    assert.equal(explained.reason,"tab-paused");
+    vm.runInContext("jump(1)",context);
+    assert.equal(clicked,0);
+  }
+  for(const href of ["https://user:pass@example.test/page/2","javascript:alert(1)","mailto:next@example.test"]){
+    let clicked=0;
+    const control=el({text:"Next",attrs:{href},pagination:true});
+    control.click=()=>{clicked++};
+    const document={querySelector:()=>null,querySelectorAll:()=>[control]};
+    const browser={currentURI:{spec:"https://example.test/article"},contentDocument:document};
+    const {context}=load({gBrowser:{selectedTab:{linkedBrowser:browser}}});
+    context.Services.prefs.getBoolPref=()=>false;
+    const explained=vm.runInContext("explainPagination(1)",context);
+    assert.equal(explained.success,false,href);
+    vm.runInContext("jump(1)",context);
+    assert.equal(clicked,0,href);
+  }
+});
+
+test("editable ancestry, hidden contexts, and contenteditable islands gate shortcuts (#56)",()=>{
+  const editableTarget=(value)=>({tagName:"SPAN",closest:(selector)=>selector==="[contenteditable]"?{getAttribute:()=>value}:null});
+  const plainTarget={tagName:"SPAN",closest:()=>null};
+  const inputTarget={tagName:"INPUT",closest:()=>null};
+  const hiddenTarget={tagName:"SPAN",closest:(selector)=>selector.includes("aria-hidden")?{}:null};
+  const inertTarget={tagName:"SPAN",closest:(selector)=>selector.includes("[inert]")?{}:null};
+  const {context}=load();
+  const result=vm.runInContext("({island:isEditable(a),editable:isEditable(b),empty:isEditable(c),plain:isEditable(d),input:isEditable(e),hidden:isInHiddenContext(f),inert:isInHiddenContext(g),plainHidden:isInHiddenContext(d)})",
+    Object.assign(context,{a:editableTarget("false"),b:editableTarget("true"),c:editableTarget(""),d:plainTarget,e:inputTarget,f:hiddenTarget,g:inertTarget}));
+  assert.deepEqual(JSON.parse(JSON.stringify(result)),{island:false,editable:true,empty:true,plain:false,input:true,hidden:true,inert:true,plainHidden:false});
+
+  const runsShortcut=(target)=>{
+    const tab={};
+    const {context:ctx,listeners}=load({gBrowser:{selectedTab:tab}});
+    ctx.Services.prefs.getBoolPref=()=>false;
+    let prevented=0;
+    listeners.keydown({key:"x",altKey:true,shiftKey:true,ctrlKey:false,metaKey:false,target,repeat:false,isComposing:false,preventDefault(){prevented++},stopPropagation(){}});
+    return {paused:vm.runInContext("isCurrentTabPaused()",ctx),prevented};
+  };
+  assert.deepEqual(runsShortcut(plainTarget),{paused:true,prevented:1});
+  assert.deepEqual(runsShortcut(editableTarget("false")),{paused:true,prevented:1});
+  assert.deepEqual(runsShortcut(editableTarget("true")),{paused:false,prevented:0});
+  assert.deepEqual(runsShortcut(hiddenTarget),{paused:false,prevented:0});
+  assert.deepEqual(runsShortcut(inertTarget),{paused:false,prevented:0});
+});
+
+test("cooldown and repeat keydowns are consumed consistently without re-triggering (#56)",()=>{
+  const jumpCalls=[];
+  const {context,listeners}=load();
+  vm.runInContext("jump = (direction) => jumpCalls.push(direction)",Object.assign(context,{jumpCalls}));
+  const send=(overrides)=>{
+    let prevented=0;
+    listeners.keydown({key:"]",altKey:true,ctrlKey:false,metaKey:false,shiftKey:false,target:{},repeat:false,isComposing:false,...overrides,preventDefault(){prevented++},stopPropagation(){}});
+    return prevented;
+  };
+  assert.equal(send({}),1);
+  assert.deepEqual(jumpCalls,[1]);
+  assert.equal(send({}),1);
+  assert.deepEqual(jumpCalls,[1]);
+  assert.equal(send({repeat:true}),1);
+  assert.deepEqual(jumpCalls,[1]);
+  assert.equal(send({isComposing:true}),0);
+  assert.equal(send({keyCode:229}),0);
+  assert.deepEqual(jumpCalls,[1]);
+});
+
+test("shortcut key names are validated while layout-aware matching is preserved (#56)",()=>{
+  const {context}=load();
+  const invalid=["Alt+Foobar","Alt+Unknown","Alt+F25","Alt+Dead","Alt+Shift","Ctrl+Unknown+X"];
+  for(const shortcut of invalid){
+    assert.equal(vm.runInContext("parseShortcut(shortcut)",Object.assign(context,{shortcut})),null,shortcut);
+  }
+  assert.equal(vm.runInContext("parseShortcut('Alt+F5').key",context),"f5");
+  assert.equal(vm.runInContext("parseShortcut('Alt+PageDown').key",context),"pagedown");
+  assert.equal(vm.runInContext("parseShortcut('Alt+,').key",context),",");
+  assert.equal(vm.runInContext("parseShortcut('Ctrl+Alt+Right').key",context),"arrowright");
+  assert.equal(vm.runInContext("validateImportedSetting('next-shortcut','Alt+Foobar',SETTINGS_SCHEMA['next-shortcut']).valid",context),false);
+  assert.equal(vm.runInContext("validateImportedSetting('next-shortcut','Alt+F5',SETTINGS_SCHEMA['next-shortcut']).valid",context),true);
+  context.Services.prefs.getStringPref=(name,fallback)=>name.endsWith("next-shortcut")?"Alt+Foobar":fallback;
+  assert.equal(vm.runInContext("getShortcutWarnings().some((w)=>w.includes('Invalid next-page'))",context),true);
+  const matchesResult=vm.runInContext("({byKey:matches({key:'p',code:'KeyA',altKey:true,ctrlKey:false,metaKey:false,shiftKey:false},'Alt+P'),byCodeOnly:matches({key:'a',code:'KeyP',altKey:true,ctrlKey:false,metaKey:false,shiftKey:false},'Alt+P'),bracket:matches({key:'}',code:'BracketRight',altKey:true,ctrlKey:false,metaKey:false,shiftKey:false},'Alt+]'),space:matches({key:'Spacebar',code:'Space',altKey:true,ctrlKey:false,metaKey:false,shiftKey:false},'Alt+Space')})",context);
+  assert.deepEqual(JSON.parse(JSON.stringify(matchesResult)),{byKey:true,byCodeOnly:false,bracket:true,space:true});
+});
+
+test("hidden or inert pagination controls are rejected as unsafe (#56)",()=>{
+  const {context}=load();
+  const visible=el({attrs:{href:"/page/2"},pagination:true});
+  visible.ownerDocument={defaultView:{getComputedStyle:()=>({visibility:"visible",display:"block"})}};
+  const invisible=el({attrs:{href:"/page/2"},pagination:true});
+  invisible.ownerDocument={defaultView:{getComputedStyle:()=>({visibility:"hidden",display:"block"})}};
+  const inert=el({attrs:{href:"/page/2"},pagination:true});
+  const inertClosest=inert.closest;
+  inert.closest=(selector)=>selector.includes("[inert]")?{}:inertClosest(selector);
+  const aria=el({attrs:{href:"/page/2"},pagination:true});
+  const ariaClosest=aria.closest;
+  aria.closest=(selector)=>selector.includes("aria-hidden")?{}:ariaClosest(selector);
+  const result=vm.runInContext("({visible:isSafeNavigationControl(visible),invisible:isSafeNavigationControl(invisible),inert:isSafeNavigationControl(inert),aria:isSafeNavigationControl(aria)})",
+    Object.assign(context,{visible,invisible,inert,aria}));
+  assert.deepEqual(JSON.parse(JSON.stringify(result)),{visible:true,invisible:false,inert:false,aria:false});
+});
+
+test("keyboard listener is removed on window unload (#56)",()=>{
+  const registry={keydown:[],unload:[]};
+  const tab={};
+  const {context}=load({
+    addEventListener:(name,callback)=>{(registry[name]??=[]).push(callback)},
+    removeEventListener:(name,callback)=>{registry[name]=(registry[name]||[]).filter((item)=>item!==callback)},
+    gBrowser:{selectedTab:tab}
+  });
+  context.Services.prefs.getBoolPref=()=>false;
+  const dispatch=(event)=>{
+    for(const callback of [...registry.keydown]) callback(event);
+  };
+  const event={key:"x",altKey:true,shiftKey:true,ctrlKey:false,metaKey:false,target:{},repeat:false,isComposing:false,preventDefault(){this._prevented=(this._prevented||0)+1},stopPropagation(){}};
+  dispatch(event);
+  assert.equal(vm.runInContext("isCurrentTabPaused()",context),true);
+  assert.equal(event._prevented,1);
+  for(const callback of [...registry.unload]) callback();
+  assert.equal(registry.keydown.length,0);
+  dispatch({...event,_prevented:0});
+  assert.equal(vm.runInContext("isCurrentTabPaused()",context),true);
 });
