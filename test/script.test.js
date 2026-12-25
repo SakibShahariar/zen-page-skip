@@ -590,13 +590,13 @@ test("detects hash-only routes and verifies actual content changes",()=>{
 test("reports unchanged hash fragments instead of claiming successful pagination",()=>{
   const {context}=load();
   const messages=[];
-  let callback=null;
+  const callbacks=[];
   const browser={contentWindow:{location:{hash:"#page=1"}},contentDocument:{body:{innerText:"same page"}}};
   context.window.gBrowser={selectedTab:{linkedBrowser:browser}};
-  context.window.setTimeout=(fn)=>{callback=fn};
+  context.window.setTimeout=(fn)=>{callbacks.push(fn)};
   vm.runInContext("showToast = (message) => toastMessages.push(message)",Object.assign(context,{toastMessages:messages}));
   vm.runInContext("navigateHashTarget(tab,'https://x.test/page#page=2','verify')",Object.assign(context,{tab:{linkedBrowser:browser}}));
-  callback();
+  while(callbacks.length) callbacks.shift()();
   assert.equal(messages.includes("Fragment changed, but page content did not update"),true);
 });
 
