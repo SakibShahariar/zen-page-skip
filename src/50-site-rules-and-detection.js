@@ -98,11 +98,7 @@ function isSafeNavigationControl(element, explicitlySelected = false) {
   if (destructive.some((word) => label === word || label.startsWith(word + " ") || label.endsWith(" " + word))) return false;
   if (tag === "a") {
     const href = element.getAttribute("href")?.trim();
-    const baseUrl = element.ownerDocument?.baseURI || getCurrentUrl();
-    if (!href) return false;
-    return baseUrl
-      ? Boolean(normalizeNavigationUrl(href, baseUrl))
-      : !/^(?:javascript|data|vbscript|mailto|tel|file|ftp):/i.test(href);
+    return Boolean(href) && !/^(?:javascript|data|vbscript|mailto|tel|file|ftp):/i.test(href);
   }
   return (explicitlySelected || isInPaginationContext(element)) && element.getAttribute("type")?.toLowerCase() !== "submit";
 }
