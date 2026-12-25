@@ -23,7 +23,7 @@ const PAGE_PATTERNS = [
 function getPageNumberFromUrl(url) {
   for (const pattern of PAGE_PATTERNS) {
     const match = url.match(pattern.regex);
-    if (match) return Number.parseInt(match[2], 10);
+    if (match) return Number.parseInt(match[match.length - 1], 10);
   }
   return getCustomPageTemplate(url)?.page ?? null;
 }
@@ -68,7 +68,7 @@ function getNumberedPageUrl(url, direction) {
   for (const pattern of PAGE_PATTERNS) {
     const match = url.match(pattern.regex);
     if (!match) continue;
-    const nextPage = Number.parseInt(match[2], 10) + direction;
+    const nextPage = Number.parseInt(match[match.length - 1], 10) + direction;
     if (!Number.isSafeInteger(nextPage) || nextPage < 1) return null;
     const candidate = pattern.build(url, nextPage);
     return candidate !== url ? candidate : null;
@@ -298,7 +298,7 @@ function validateImportedSiteRules(value) {
     "confidenceThreshold", "infiniteScroll", "pageTemplate", "enabled",
     "action", "hashMode"
   ]);
-  const validHost = /^(?:\\*\\.)?[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/i;
+  const validHost = /^(?:\*\.)?[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/i;
 
   for (const [pattern, rule] of entries) {
     const hostnamePattern = pattern.startsWith("*.") ? pattern.slice(2) : pattern;
@@ -855,7 +855,8 @@ function isSafeNavigationControl(element, explicitlySelected = false) {
   if (destructive.some((word) => label === word || label.startsWith(word + " ") || label.endsWith(" " + word))) return false;
   if (tag === "a") {
     const href = element.getAttribute("href")?.trim();
-    return Boolean(href) && !/^(?:javascript|data|vbscript):/i.test(href);
+    const baseUrl = element.ownerDocument?.baseURI || getCurrentUrl();
+    return Boolean(href && normalizeNavigationUrl(href, baseUrl));
   }
   return (explicitlySelected || isInPaginationContext(element)) && element.getAttribute("type")?.toLowerCase() !== "submit";
 }
@@ -876,18 +877,25 @@ function findRelPaginationUrl(direction, document, currentUrl) {
   return null;
 }
 
+function canonicalizeHostname(hostname) {
+  return String(hostname || "").toLowerCase().replace(/\.$/, "");
+}
+
 function getSiteRule(url) {
   try {
     const raw = Services.prefs.getStringPref(PREF_BRANCH + "site-rules", "");
     if (!raw || raw.length > 8192) return null;
     const rules = JSON.parse(raw);
     if (!rules || typeof rules !== "object" || Array.isArray(rules)) return null;
-    const hostname = new URL(url).hostname.toLowerCase().replace(/\.$/, "");
-    const entries = Object.entries(rules).filter(([pattern]) => {
-      const host = String(pattern).toLowerCase();
-      return host.startsWith("*.") ? hostname.endsWith("." + host.slice(2)) : hostname === host;
-    }).sort((a, b) => b[0].length - a[0].length);
-    const rule = entries[0]?.[1];
+    const hostname = canonicalizeHostname(new URL(url).hostname);
+    const entries = Object.entries(rules).map(([pattern, rule]) => {
+      const wildcard = String(pattern).startsWith("*.");
+      const host = canonicalizeHostname(wildcard ? String(pattern).slice(2) : pattern);
+      const matches = wildcard ? hostname !== host && hostname.endsWith("." + host) : hostname === host;
+      return { pattern, rule, wildcard, host, matches };
+    }).filter((entry) => entry.matches)
+      .sort((a, b) => Number(a.wildcard) - Number(b.wildcard) || b.host.length - a.host.length || a.pattern.localeCompare(b.pattern));
+    const rule = entries[0]?.rule;
     if (!rule || typeof rule !== "object" || Array.isArray(rule)) return null;
     const cleanSelector = (value) => typeof value === "string" && value.length <= 512 ? value.trim() : "";
     const cleanWords = (value) => Array.isArray(value) ? value.filter((word) => typeof word === "string" && word.trim() && word.length <= 80).slice(0, 50).map((word) => word.trim().toLowerCase()) : [];
@@ -919,15 +927,16 @@ function isInfiniteScrollPage(document) {
 
 function hasExplicitPaginationContainer(document) {
   try {
-    return Boolean(document.querySelector('nav[class*="pagination"], [role="navigation"][class*="pagination"], nav[aria-label*="pagination"], [role="navigation"][aria-label*="pagination"]'));
+    return Boolean(document.querySelector('nav[aria-label*="pagination" i], [role="navigation"][aria-label*="pagination" i], nav[class*="pagination" i], [role="navigation"][class*="pagination" i], [class*="pagination" i], [id*="pagination" i], [class*="pager" i], [id*="pager" i]'));
   } catch (error) {
     return false;
   }
 }
 
-function shouldSkipInfiniteScroll(document, siteRule) {
+function shouldSkipInfiniteScroll(document, siteRule, direction = 1) {
   if (siteRule?.infiniteScroll === "block") return true;
-  if (siteRule?.infiniteScroll === "allow" || siteRule?.nextSelector || siteRule?.previousSelector) return false;
+  const selector = direction === 1 ? siteRule?.nextSelector : siteRule?.previousSelector;
+  if (siteRule?.infiniteScroll === "allow" || selector) return false;
   return isInfiniteScrollPage(document) && !hasExplicitPaginationContainer(document);
 }
 
@@ -1022,7 +1031,10 @@ function showNotificationToast(message, duration) {
   }
 }
 
+let toastGeneration = 0;
+
 function showNativeToast(message, duration) {
+  const generation = ++toastGeneration;
   const zenUI = window.gZenUIManager;
   if (typeof zenUI?.showToast !== "function") return false;
 
@@ -1046,8 +1058,11 @@ function showNativeToast(message, duration) {
     if (result && typeof result.then === "function") {
       applyMessage();
       result.then(() => {
+        if (generation !== toastGeneration || window.closed) return;
         if (!applyMessage()) showNotificationToast(message, duration);
-      }).catch(() => showNotificationToast(message, duration));
+      }).catch(() => {
+        if (generation === toastGeneration && !window.closed) showNotificationToast(message, duration);
+      });
       return true;
     }
     return applyMessage();
@@ -1099,19 +1114,23 @@ function isHashOnlyNavigation(currentUrl, targetUrl) {
 }
 
 function getPageContentSignature(document) {
-  const text = document?.body?.innerText ?? document?.body?.textContent ?? "";
-  return String(text.length) + ":" + String(text).slice(0, 4096);
+  const text = String(document?.body?.innerText ?? document?.body?.textContent ?? "");
+  let hash = 2166136261;
+  for (let index = 0; index < text.length; index++) {
+    hash ^= text.charCodeAt(index);
+    hash = Math.imul(hash, 16777619);
+  }
+  return text.length + ":" + (hash >>> 0).toString(16);
 }
 
-function monitorHashContentChange(beforeSignature) {
+function monitorHashContentChange(beforeSignature, tab, originatingDocument) {
   showToast("Checking hash-based pagination");
   window.setTimeout(() => {
-    const afterSignature = getPageContentSignature(getPageDocument());
-    if (afterSignature !== beforeSignature) {
-      showToast("Page content updated");
-    } else {
-      showToast("Fragment changed, but page content did not update");
-    }
+    const browser = tab?.linkedBrowser;
+    if (!browser || browser.contentDocument !== originatingDocument) return;
+    const afterSignature = getPageContentSignature(originatingDocument);
+    if (afterSignature !== beforeSignature) showToast("Page content updated");
+    else showToast("Fragment changed, but page content did not update");
   }, 1200);
 }
 
@@ -1135,7 +1154,7 @@ function navigateHashTarget(tab, targetUrl, mode) {
   if (mode === "allow") {
     showToast("Fragment changed; page content may not have changed");
   } else {
-    monitorHashContentChange(beforeSignature);
+    monitorHashContentChange(beforeSignature, tab, browser.contentDocument || contentWindow.document);
   }
   return true;
 }
@@ -1402,7 +1421,8 @@ function jumpInternal(direction) {
   }
 
   const document = getPageDocument();
-  if (document) {
+  const action = siteRule?.action || "auto";
+  if (document && action !== "click") {
     const relUrl = findRelPaginationUrl(direction, document, url);
     if (relUrl) {
       const targetDescription = describeNavigationTarget(relUrl);
@@ -1420,13 +1440,12 @@ function jumpInternal(direction) {
     }
   }
 
-  if (document && shouldSkipInfiniteScroll(document, siteRule)) {
+  if (document && shouldSkipInfiniteScroll(document, siteRule, direction)) {
     debugLog("navigation-aborted", { reason: "infinite-scroll-page" });
     showToast("Infinite-scroll page detected; no numbered pagination found");
     return;
   }
 
-  const action = siteRule?.action || "auto";
   const control = action === "url" ? null : findPaginationControl(direction);
   if (action === "click" && !control) {
     showToast("No configured pagination control found");
@@ -1437,7 +1456,11 @@ function jumpInternal(direction) {
     const label = normalizedText(control) || "pagination control";
     const href = control.getAttribute("href");
     const targetDescription = href ? describeControlTarget(href, url, label) : label;
-    const controlTarget = href ? describeControlTargetUrl(href, url) : null;
+    const controlTarget = href ? normalizeNavigationUrl(href, url) : null;
+    if (href && !controlTarget) {
+      showToast("Unsafe pagination destination blocked");
+      return;
+    }
     const hashOnly = controlTarget ? isHashOnlyNavigation(url, controlTarget) : false;
     const hashMode = siteRule?.hashMode || "verify";
     if (hashOnly && hashMode === "disable") {
@@ -1499,10 +1522,14 @@ function getMatchedSiteRulePattern(url) {
     if (!raw || raw.length > 8192) return null;
     const rules = JSON.parse(raw);
     if (!rules || typeof rules !== "object" || Array.isArray(rules)) return null;
-    return Object.keys(rules).filter((pattern) => {
-      const host = pattern.toLowerCase().replace(/\\.$/, "");
-      return host.startsWith("*.") ? hostname !== host.slice(2) && hostname.endsWith("." + host.slice(2)) : hostname === host;
-    }).sort((a, b) => b.length - a.length)[0] || null;
+    const canonical = canonicalizeHostname(hostname);
+    return Object.keys(rules).map((pattern) => {
+      const wildcard = pattern.startsWith("*.");
+      const host = canonicalizeHostname(wildcard ? pattern.slice(2) : pattern);
+      const matches = wildcard ? canonical !== host && canonical.endsWith("." + host) : canonical === host;
+      return { pattern, wildcard, host, matches };
+    }).filter((entry) => entry.matches)
+      .sort((a, b) => Number(a.wildcard) - Number(b.wildcard) || b.host.length - a.host.length || a.pattern.localeCompare(b.pattern))[0]?.pattern || null;
   } catch (error) {
     return null;
   }
@@ -1540,11 +1567,16 @@ function explainPagination(direction = 1) {
   const document = getPageDocument();
 
   if (document) {
-    const relUrl = findRelPaginationUrl(direction, document, normalizedUrl);
-    if (relUrl) return { success: true, direction: directionName, method: "document-rel", target: relUrl, action: "navigate", hashOnly: isHashOnlyNavigation(normalizedUrl, relUrl), reason: null, matchedRule };
+    const action = siteRule?.action || "auto";
+    const relUrl = action === "click" ? null : findRelPaginationUrl(direction, document, normalizedUrl);
+    if (relUrl) {
+      const hashOnly = isHashOnlyNavigation(normalizedUrl, relUrl);
+      if (hashOnly && siteRule?.hashMode === "disable") return { success: false, direction: directionName, method: "document-rel", target: relUrl, action: "navigate", hashOnly, reason: "hash-pagination-disabled", matchedRule };
+      return { success: true, direction: directionName, method: "document-rel", target: relUrl, action: "navigate", hashOnly, reason: null, matchedRule };
+    }
   }
 
-  if (document && shouldSkipInfiniteScroll(document, siteRule)) {
+  if (document && shouldSkipInfiniteScroll(document, siteRule, direction)) {
     return { success: false, direction: directionName, method: null, target: null, reason: "infinite-scroll-page", matchedRule };
   }
 
@@ -1576,6 +1608,8 @@ function explainPagination(direction = 1) {
   if (!nextUrl) {
     return { success: false, direction: directionName, method: null, target: null, reason: "no-pagination-target", matchedRule };
   }
+  const numberedHashOnly = isHashOnlyNavigation(normalizedUrl, nextUrl);
+  if (numberedHashOnly && siteRule?.hashMode === "disable") return { success: false, direction: directionName, method: "numbered-url", target: nextUrl, action: "navigate", hashOnly: true, reason: "hash-pagination-disabled", matchedRule };
   const validation = validateNumberedFallback(normalizedUrl, nextUrl, document);
   if (!validation.valid) {
     return { success: false, direction: directionName, method: "numbered-url", target: null, reason: validation.reason || "numbered-url-rejected", matchedRule };
@@ -1599,7 +1633,7 @@ function toggleCurrentSite() {
   let hostname;
   let rules;
   try {
-    hostname = new URL(url).hostname.toLowerCase();
+    hostname = canonicalizeHostname(new URL(url).hostname);
     const raw = Services.prefs.getStringPref(PREF_BRANCH + "site-rules", "");
     if (raw.length > 8192) throw new Error("site-rules-too-large");
     rules = raw ? JSON.parse(raw) : {};
@@ -1636,13 +1670,16 @@ function toggleCurrentSite() {
 }
 
 function isEditable(target) {
-  if (target?.ownerDocument?.designMode?.toLowerCase() === "on" || target?.isContentEditable === true) return true;
+  if (!target) return false;
+  if (target.ownerDocument?.designMode?.toLowerCase() === "on") return true;
   try {
-    if (target?.closest?.('[contenteditable]:not([contenteditable="false"])')) return true;
+    if (target.closest?.('[aria-hidden="true"], [inert], [hidden]')) return true;
+    const editable = target.closest?.("[contenteditable]");
+    if (editable && editable.getAttribute("contenteditable")?.toLowerCase() !== "false") return true;
   } catch (error) {
     return true;
   }
-  const tag = target?.tagName?.toLowerCase();
+  const tag = target.tagName?.toLowerCase();
   return tag === "input" || tag === "textarea" || tag === "select";
 }
 
@@ -1735,46 +1772,46 @@ function matches(event, shortcut) {
 }
 
 function onKeyDown(event) {
-  if (event.isComposing || event.repeat || isEditable(event.target)) return;
+  if (event.isComposing || event.keyCode === 229 || isEditable(event.target)) return;
 
   const shortcuts = getShortcuts();
 
   if (matches(event, shortcuts.next)) {
-    if (isCooldownActive()) return;
     event.preventDefault();
     event.stopPropagation();
+    if (event.repeat || isCooldownActive()) return;
     jump(1);
     return;
   }
 
   if (matches(event, shortcuts.previous)) {
-    if (isCooldownActive()) return;
     event.preventDefault();
     event.stopPropagation();
+    if (event.repeat || isCooldownActive()) return;
     jump(-1);
     return;
   }
 
   if (matches(event, shortcuts.jump)) {
-    if (isCooldownActive()) return;
     event.preventDefault();
     event.stopPropagation();
+    if (event.repeat || isCooldownActive()) return;
     jumpToPage();
     return;
   }
 
   if (matches(event, shortcuts.toggleSite)) {
-    if (isCooldownActive()) return;
     event.preventDefault();
     event.stopPropagation();
+    if (event.repeat || isCooldownActive()) return;
     toggleCurrentSite();
     return;
   }
 
   if (matches(event, shortcuts.toggleTab)) {
-    if (isCooldownActive()) return;
     event.preventDefault();
     event.stopPropagation();
+    if (event.repeat || isCooldownActive()) return;
     toggleCurrentTabPause();
   }
 }
