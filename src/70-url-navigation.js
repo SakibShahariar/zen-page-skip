@@ -28,19 +28,23 @@ function isHashOnlyNavigation(currentUrl, targetUrl) {
 }
 
 function getPageContentSignature(document) {
-  const text = document?.body?.innerText ?? document?.body?.textContent ?? "";
-  return String(text.length) + ":" + String(text).slice(0, 4096);
+  const text = String(document?.body?.innerText ?? document?.body?.textContent ?? "");
+  let hash = 2166136261;
+  for (let index = 0; index < text.length; index++) {
+    hash ^= text.charCodeAt(index);
+    hash = Math.imul(hash, 16777619);
+  }
+  return text.length + ":" + (hash >>> 0).toString(16);
 }
 
-function monitorHashContentChange(beforeSignature) {
+function monitorHashContentChange(beforeSignature, tab, originatingDocument) {
   showToast("Checking hash-based pagination");
   window.setTimeout(() => {
-    const afterSignature = getPageContentSignature(getPageDocument());
-    if (afterSignature !== beforeSignature) {
-      showToast("Page content updated");
-    } else {
-      showToast("Fragment changed, but page content did not update");
-    }
+    const browser = tab?.linkedBrowser;
+    if (!browser || browser.contentDocument !== originatingDocument) return;
+    const afterSignature = getPageContentSignature(originatingDocument);
+    if (afterSignature !== beforeSignature) showToast("Page content updated");
+    else showToast("Fragment changed, but page content did not update");
   }, 1200);
 }
 
@@ -64,7 +68,7 @@ function navigateHashTarget(tab, targetUrl, mode) {
   if (mode === "allow") {
     showToast("Fragment changed; page content may not have changed");
   } else {
-    monitorHashContentChange(beforeSignature);
+    monitorHashContentChange(beforeSignature, tab, browser.contentDocument || contentWindow.document);
   }
   return true;
 }
