@@ -11,6 +11,16 @@ test("Sine manifest loads the generated entry point in browser windows", () => {
   assert.deepEqual(manifest.scripts?.["script.uc.js"]?.include, ["chrome://browser/content/browser.xhtml"]);
 });
 
+test("manifest version, script version, and changelog agree for packaging", () => {
+  const manifest = JSON.parse(fs.readFileSync(path.join(__dirname, "../theme.json"), "utf8"));
+  assert.match(manifest.version, /^\d+\.\d+\.\d+$/);
+  const modVersion = /const MOD_VERSION = "([^"]+)";/.exec(source)?.[1];
+  assert.equal(modVersion, manifest.version);
+  const changelog = fs.readFileSync(path.join(__dirname, "../CHANGELOG.md"), "utf8");
+  const latest = /^## (\d+\.\d+\.\d+) - /m.exec(changelog)?.[1];
+  assert.equal(latest, manifest.version);
+});
+
 function load(windowOverrides = {}) {
   const listeners = {};
   const context = {

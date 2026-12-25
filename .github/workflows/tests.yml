@@ -28,5 +28,8 @@ jobs:
       - name: Check JavaScript syntax
         run: node --check script.uc.js
 
+      - name: Verify release packaging
+        run: node scripts/package.js
+
       - name: Run regression tests
         run: node --test

@@ -1,0 +1,43 @@
+# Changelog
+
+All notable changes to Zen Page Skip are documented here. This project follows
+semantic versioning for the Sine mod manifest in `theme.json`.
+
+## 0.27.1 - 2026-12-25
+
+### Fixed
+
+- Path-based pagination (`/page/3`) now reads the correct capture group; zero
+  and unsafe-integer page values are rejected consistently (#47).
+- Settings import accepts wildcard host rules such as `*.example.test` and
+  round-trips them through export/import (#48).
+- Anchor pagination controls are validated as credential-free HTTP(S) URLs
+  before being clicked, and pagination does not run on internal browser
+  pages; same-document fragment controls still work (#49).
+- Site-rule precedence is deterministic (exact host before wildcard), and
+  hostnames are canonicalized (case, trailing dot) when matching and when
+  the current-site toggle writes rules (#50).
+- Hash-pagination verification is bound to the originating tab/document,
+  polls briefly instead of using a single fixed sample, detects same-length
+  content changes anywhere in the page text, and reports an inconclusive
+  result when the originating tab or document is gone (#51).
+- Superseded asynchronous native toasts (including after window unload) no
+  longer overwrite newer feedback; the current request still falls back to
+  the notification bar on failure (#52).
+- Infinite-scroll protection recognizes `div`/`ul` pagination containers
+  consistently with control detection and applies custom-selector overrides
+  only to the configured direction (#53).
+- A site rule with `action: "click"` is no longer bypassed by document
+  `rel=next/prev` links (#54).
+- The pagination inspector now honors hash restrictions, self-navigation,
+  tab pause, and unsupported pages the same way execution does (#55).
+- Keyboard shortcuts handle contenteditable-false islands, aria-hidden/inert
+  and CSS-hidden contexts, IME composition, key repeat, and cooldown
+  consistently; misspelled shortcut key names are rejected and the keydown
+  listener is removed on unload (#56).
+
+### Notes
+
+- Automated regression coverage only: live Zen/Sine behavior on real sites
+  remains unverified. See `docs/COMPATIBILITY.md`.
+- No minimum supported Zen or Sine version is claimed yet.
