@@ -52,7 +52,7 @@ function validateImportedSiteRules(value) {
     "confidenceThreshold", "infiniteScroll", "pageTemplate", "enabled",
     "action", "hashMode"
   ]);
-  const validHost = /^(?:\\*\\.)?[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/i;
+  const validHost = /^(?:\*\.)?[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/i;
 
   for (const [pattern, rule] of entries) {
     const hostnamePattern = pattern.startsWith("*.") ? pattern.slice(2) : pattern;
