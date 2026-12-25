@@ -1305,3 +1305,31 @@ test("distributable script matches the ordered source modules",()=>{
   const entryPoint=fs.readFileSync(path.join(__dirname,"../script.uc.js"),"utf8");
   assert.equal(entryPoint,generated);
 });
+
+test("reads and increments path-based pagination capture groups",()=>{
+  const {context}=load();
+  assert.equal(vm.runInContext("getPageNumberFromUrl('https://example.test/page/3')",context),3);
+  assert.equal(vm.runInContext("getNumberedPageUrl('https://example.test/page/3',1)",context),"https://example.test/page/4");
+});
+
+test("accepts wildcard host rules in settings imports",()=>{
+  const {context}=load();
+  const rules=JSON.stringify({"*.example.test":{action:"click"}});
+  assert.equal(vm.runInContext("validateImportedSiteRules(rules)",Object.assign(context,{rules})),true);
+});
+
+test("prefers exact host rules over wildcard rules deterministically",()=>{
+  const {context}=load();
+  context.Services.prefs.getStringPref=(name,fallback)=>name.endsWith("site-rules")
+    ? JSON.stringify({"*.example.test":{action:"url"},"shop.example.test":{action:"click"}})
+    : fallback;
+  assert.equal(vm.runInContext("getSiteRule('https://shop.example.test/page/1').action",context),"click");
+});
+
+test("infinite-scroll overrides are direction-aware",()=>{
+  const {context}=load();
+  const document={querySelector:()=>({})};
+  const rule={nextSelector:"a.next"};
+  assert.equal(vm.runInContext("shouldSkipInfiniteScroll(document,rule,1)",Object.assign(context,{document,rule})),false);
+  assert.equal(vm.runInContext("shouldSkipInfiniteScroll(document,rule,-1)",Object.assign(context,{document,rule})),true);
+});
