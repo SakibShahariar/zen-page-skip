@@ -1,11 +1,14 @@
 function isEditable(target) {
-  if (target?.ownerDocument?.designMode?.toLowerCase() === "on" || target?.isContentEditable === true) return true;
+  if (!target) return false;
+  if (target.ownerDocument?.designMode?.toLowerCase() === "on") return true;
   try {
-    if (target?.closest?.('[contenteditable]:not([contenteditable="false"])')) return true;
+    if (target.closest?.('[aria-hidden="true"], [inert], [hidden]')) return true;
+    const editable = target.closest?.("[contenteditable]");
+    if (editable && editable.getAttribute("contenteditable")?.toLowerCase() !== "false") return true;
   } catch (error) {
     return true;
   }
-  const tag = target?.tagName?.toLowerCase();
+  const tag = target.tagName?.toLowerCase();
   return tag === "input" || tag === "textarea" || tag === "select";
 }
 
@@ -98,46 +101,46 @@ function matches(event, shortcut) {
 }
 
 function onKeyDown(event) {
-  if (event.isComposing || event.repeat || isEditable(event.target)) return;
+  if (event.isComposing || event.keyCode === 229 || isEditable(event.target)) return;
 
   const shortcuts = getShortcuts();
 
   if (matches(event, shortcuts.next)) {
-    if (isCooldownActive()) return;
     event.preventDefault();
     event.stopPropagation();
+    if (event.repeat || isCooldownActive()) return;
     jump(1);
     return;
   }
 
   if (matches(event, shortcuts.previous)) {
-    if (isCooldownActive()) return;
     event.preventDefault();
     event.stopPropagation();
+    if (event.repeat || isCooldownActive()) return;
     jump(-1);
     return;
   }
 
   if (matches(event, shortcuts.jump)) {
-    if (isCooldownActive()) return;
     event.preventDefault();
     event.stopPropagation();
+    if (event.repeat || isCooldownActive()) return;
     jumpToPage();
     return;
   }
 
   if (matches(event, shortcuts.toggleSite)) {
-    if (isCooldownActive()) return;
     event.preventDefault();
     event.stopPropagation();
+    if (event.repeat || isCooldownActive()) return;
     toggleCurrentSite();
     return;
   }
 
   if (matches(event, shortcuts.toggleTab)) {
-    if (isCooldownActive()) return;
     event.preventDefault();
     event.stopPropagation();
+    if (event.repeat || isCooldownActive()) return;
     toggleCurrentTabPause();
   }
 }
