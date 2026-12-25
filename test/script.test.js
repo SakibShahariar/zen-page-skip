@@ -1328,7 +1328,7 @@ test("prefers exact host rules over wildcard rules deterministically",()=>{
 
 test("infinite-scroll overrides are direction-aware",()=>{
   const {context}=load();
-  const document={querySelector:()=>({})};
+  const document={querySelector:(selector)=>selector.includes('[role="feed"]')?{}:null};
   const rule={nextSelector:"a.next"};
   assert.equal(vm.runInContext("shouldSkipInfiniteScroll(document,rule,1)",Object.assign(context,{document,rule})),false);
   assert.equal(vm.runInContext("shouldSkipInfiniteScroll(document,rule,-1)",Object.assign(context,{document,rule})),true);
