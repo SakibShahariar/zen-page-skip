@@ -14,7 +14,10 @@ function showNotificationToast(message, duration) {
   }
 }
 
+let toastGeneration = 0;
+
 function showNativeToast(message, duration) {
+  const generation = ++toastGeneration;
   const zenUI = window.gZenUIManager;
   if (typeof zenUI?.showToast !== "function") return false;
 
@@ -38,8 +41,11 @@ function showNativeToast(message, duration) {
     if (result && typeof result.then === "function") {
       applyMessage();
       result.then(() => {
+        if (generation !== toastGeneration || window.closed) return;
         if (!applyMessage()) showNotificationToast(message, duration);
-      }).catch(() => showNotificationToast(message, duration));
+      }).catch(() => {
+        if (generation === toastGeneration && !window.closed) showNotificationToast(message, duration);
+      });
       return true;
     }
     return applyMessage();
