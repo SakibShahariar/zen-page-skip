@@ -148,3 +148,6 @@ function onKeyDown(event) {
 observeShortcutPreferences();
 reportShortcutWarnings();
 window.addEventListener("keydown", onKeyDown, true);
+window.addEventListener("unload", () => {
+  window.removeEventListener("keydown", onKeyDown, true);
+}, { once: true });
