@@ -39,13 +39,23 @@ function getPageContentSignature(document) {
 
 function monitorHashContentChange(beforeSignature, tab, originatingDocument) {
   showToast("Checking hash-based pagination");
-  window.setTimeout(() => {
+  let attempts = 0;
+  const verify = () => {
     const browser = tab?.linkedBrowser;
     if (!browser || browser.contentDocument !== originatingDocument) return;
     const afterSignature = getPageContentSignature(originatingDocument);
-    if (afterSignature !== beforeSignature) showToast("Page content updated");
-    else showToast("Fragment changed, but page content did not update");
-  }, 1200);
+    if (afterSignature !== beforeSignature) {
+      showToast("Page content updated");
+      return;
+    }
+    attempts++;
+    if (attempts >= 8) {
+      showToast("Fragment changed, but page content did not update");
+      return;
+    }
+    window.setTimeout(verify, 400);
+  };
+  window.setTimeout(verify, 400);
 }
 
 function navigateHashTarget(tab, targetUrl, mode) {
