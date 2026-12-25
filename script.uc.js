@@ -856,7 +856,10 @@ function isSafeNavigationControl(element, explicitlySelected = false) {
   if (tag === "a") {
     const href = element.getAttribute("href")?.trim();
     const baseUrl = element.ownerDocument?.baseURI || getCurrentUrl();
-    return Boolean(href && normalizeNavigationUrl(href, baseUrl));
+    if (!href) return false;
+    return baseUrl
+      ? Boolean(normalizeNavigationUrl(href, baseUrl))
+      : !/^(?:javascript|data|vbscript|mailto|tel|file|ftp):/i.test(href);
   }
   return (explicitlySelected || isInPaginationContext(element)) && element.getAttribute("type")?.toLowerCase() !== "submit";
 }
