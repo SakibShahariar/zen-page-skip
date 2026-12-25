@@ -23,7 +23,7 @@ const PAGE_PATTERNS = [
 function getPageNumberFromUrl(url) {
   for (const pattern of PAGE_PATTERNS) {
     const match = url.match(pattern.regex);
-    if (match) return Number.parseInt(match[2], 10);
+    if (match) return Number.parseInt(match[match.length - 1], 10);
   }
   return getCustomPageTemplate(url)?.page ?? null;
 }
@@ -68,7 +68,7 @@ function getNumberedPageUrl(url, direction) {
   for (const pattern of PAGE_PATTERNS) {
     const match = url.match(pattern.regex);
     if (!match) continue;
-    const nextPage = Number.parseInt(match[2], 10) + direction;
+    const nextPage = Number.parseInt(match[match.length - 1], 10) + direction;
     if (!Number.isSafeInteger(nextPage) || nextPage < 1) return null;
     const candidate = pattern.build(url, nextPage);
     return candidate !== url ? candidate : null;
