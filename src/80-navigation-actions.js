@@ -196,7 +196,8 @@ function jumpInternal(direction) {
   }
 
   const document = getPageDocument();
-  if (document) {
+  const action = siteRule?.action || "auto";
+  if (document && action !== "click") {
     const relUrl = findRelPaginationUrl(direction, document, url);
     if (relUrl) {
       const targetDescription = describeNavigationTarget(relUrl);
@@ -214,13 +215,12 @@ function jumpInternal(direction) {
     }
   }
 
-  if (document && shouldSkipInfiniteScroll(document, siteRule)) {
+  if (document && shouldSkipInfiniteScroll(document, siteRule, direction)) {
     debugLog("navigation-aborted", { reason: "infinite-scroll-page" });
     showToast("Infinite-scroll page detected; no numbered pagination found");
     return;
   }
 
-  const action = siteRule?.action || "auto";
   const control = action === "url" ? null : findPaginationControl(direction);
   if (action === "click" && !control) {
     showToast("No configured pagination control found");
@@ -231,7 +231,11 @@ function jumpInternal(direction) {
     const label = normalizedText(control) || "pagination control";
     const href = control.getAttribute("href");
     const targetDescription = href ? describeControlTarget(href, url, label) : label;
-    const controlTarget = href ? describeControlTargetUrl(href, url) : null;
+    const controlTarget = href ? normalizeNavigationUrl(href, url) : null;
+    if (href && !controlTarget) {
+      showToast("Unsafe pagination destination blocked");
+      return;
+    }
     const hashOnly = controlTarget ? isHashOnlyNavigation(url, controlTarget) : false;
     const hashMode = siteRule?.hashMode || "verify";
     if (hashOnly && hashMode === "disable") {
@@ -293,10 +297,14 @@ function getMatchedSiteRulePattern(url) {
     if (!raw || raw.length > 8192) return null;
     const rules = JSON.parse(raw);
     if (!rules || typeof rules !== "object" || Array.isArray(rules)) return null;
-    return Object.keys(rules).filter((pattern) => {
-      const host = pattern.toLowerCase().replace(/\\.$/, "");
-      return host.startsWith("*.") ? hostname !== host.slice(2) && hostname.endsWith("." + host.slice(2)) : hostname === host;
-    }).sort((a, b) => b.length - a.length)[0] || null;
+    const canonical = canonicalizeHostname(hostname);
+    return Object.keys(rules).map((pattern) => {
+      const wildcard = pattern.startsWith("*.");
+      const host = canonicalizeHostname(wildcard ? pattern.slice(2) : pattern);
+      const matches = wildcard ? canonical !== host && canonical.endsWith("." + host) : canonical === host;
+      return { pattern, wildcard, host, matches };
+    }).filter((entry) => entry.matches)
+      .sort((a, b) => Number(a.wildcard) - Number(b.wildcard) || b.host.length - a.host.length || a.pattern.localeCompare(b.pattern))[0]?.pattern || null;
   } catch (error) {
     return null;
   }
@@ -334,11 +342,16 @@ function explainPagination(direction = 1) {
   const document = getPageDocument();
 
   if (document) {
-    const relUrl = findRelPaginationUrl(direction, document, normalizedUrl);
-    if (relUrl) return { success: true, direction: directionName, method: "document-rel", target: relUrl, action: "navigate", hashOnly: isHashOnlyNavigation(normalizedUrl, relUrl), reason: null, matchedRule };
+    const action = siteRule?.action || "auto";
+    const relUrl = action === "click" ? null : findRelPaginationUrl(direction, document, normalizedUrl);
+    if (relUrl) {
+      const hashOnly = isHashOnlyNavigation(normalizedUrl, relUrl);
+      if (hashOnly && siteRule?.hashMode === "disable") return { success: false, direction: directionName, method: "document-rel", target: relUrl, action: "navigate", hashOnly, reason: "hash-pagination-disabled", matchedRule };
+      return { success: true, direction: directionName, method: "document-rel", target: relUrl, action: "navigate", hashOnly, reason: null, matchedRule };
+    }
   }
 
-  if (document && shouldSkipInfiniteScroll(document, siteRule)) {
+  if (document && shouldSkipInfiniteScroll(document, siteRule, direction)) {
     return { success: false, direction: directionName, method: null, target: null, reason: "infinite-scroll-page", matchedRule };
   }
 
@@ -370,6 +383,8 @@ function explainPagination(direction = 1) {
   if (!nextUrl) {
     return { success: false, direction: directionName, method: null, target: null, reason: "no-pagination-target", matchedRule };
   }
+  const numberedHashOnly = isHashOnlyNavigation(normalizedUrl, nextUrl);
+  if (numberedHashOnly && siteRule?.hashMode === "disable") return { success: false, direction: directionName, method: "numbered-url", target: nextUrl, action: "navigate", hashOnly: true, reason: "hash-pagination-disabled", matchedRule };
   const validation = validateNumberedFallback(normalizedUrl, nextUrl, document);
   if (!validation.valid) {
     return { success: false, direction: directionName, method: "numbered-url", target: null, reason: validation.reason || "numbered-url-rejected", matchedRule };
@@ -393,7 +408,7 @@ function toggleCurrentSite() {
   let hostname;
   let rules;
   try {
-    hostname = new URL(url).hostname.toLowerCase();
+    hostname = canonicalizeHostname(new URL(url).hostname);
     const raw = Services.prefs.getStringPref(PREF_BRANCH + "site-rules", "");
     if (raw.length > 8192) throw new Error("site-rules-too-large");
     rules = raw ? JSON.parse(raw) : {};
