@@ -177,6 +177,10 @@ function jump(direction) {
 }
 
 function jumpInternal(direction) {
+  if (direction !== 1 && direction !== -1) {
+    debugLog("navigation-aborted", { reason: "invalid-direction" });
+    return;
+  }
   debugLog("navigation-requested", { direction: direction === 1 ? "next" : "previous" });
   const tab = getActiveTab();
   const url = getCurrentUrl();
@@ -240,7 +244,7 @@ function jumpInternal(direction) {
   if (control) {
     const label = normalizedText(control) || "pagination control";
     const href = control.getAttribute("href");
-    const targetDescription = href ? describeControlTarget(href, url, label) : label;
+    const targetDescription = href ? describeControlTarget(href, document?.baseURI || url, label) : label;
     const controlTarget = href ? normalizeNavigationUrl(href, document?.baseURI || url) : null;
     if (href && !controlTarget) {
       showToast("Unsafe pagination destination blocked");
@@ -367,6 +371,7 @@ function explainPagination(direction = 1) {
     if (relUrl) {
       const hashOnly = isHashOnlyNavigation(normalizedUrl, relUrl);
       if (hashOnly && siteRule?.hashMode === "disable") return { success: false, direction: directionName, method: "document-rel", target: relUrl, action: "navigate", hashOnly, reason: "hash-pagination-disabled", matchedRule };
+      if (!hashOnly && !getNavigationCompatibility(tab).compatible) return { success: false, direction: directionName, method: "document-rel", target: relUrl, action: "navigate", hashOnly, reason: "navigation-unavailable", matchedRule };
       return { success: true, direction: directionName, method: "document-rel", target: relUrl, action: "navigate", hashOnly, reason: null, matchedRule };
     }
   }
@@ -412,7 +417,10 @@ function explainPagination(direction = 1) {
   if (!validation.valid) {
     return { success: false, direction: directionName, method: "numbered-url", target: null, reason: validation.reason || "numbered-url-rejected", matchedRule };
   }
-  return { success: true, direction: directionName, method: "numbered-url", target: nextUrl, action: "navigate", hashOnly: isHashOnlyNavigation(normalizedUrl, nextUrl), reason: null, matchedRule };
+  if (!numberedHashOnly && !getNavigationCompatibility(tab).compatible) {
+    return { success: false, direction: directionName, method: "numbered-url", target: nextUrl, action: "navigate", hashOnly: false, reason: "navigation-unavailable", matchedRule };
+  }
+  return { success: true, direction: directionName, method: "numbered-url", target: nextUrl, action: "navigate", hashOnly: numberedHashOnly, reason: null, matchedRule };
 }
 
 window.zenPageSkipExplainPagination = explainPagination;

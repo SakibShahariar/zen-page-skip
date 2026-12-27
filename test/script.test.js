@@ -1221,7 +1221,7 @@ test("creates an opt-in troubleshooting report with version and sanitized local 
   vm.runInContext("debugLog('candidate-scored',{label:'Private page heading',target:'https://secret.example/page?token=abc',tag:'A',score:90,threshold:70,accepted:true})",context);
   const report=JSON.parse(vm.runInContext("createTroubleshootingReport()",context));
   assert.equal(report.product,"Zen Page Skip");
-  assert.equal(report.version,"0.27.1");
+  assert.equal(report.version,"0.27.2");
   assert.deepEqual(JSON.parse(JSON.stringify(report.browser)),{name:"Zen Browser",version:"1.99"});
   assert.equal(report.diagnostics.length,1);
   assert.equal(report.privacy.pageContentIncluded,false);
@@ -1267,7 +1267,7 @@ test("explains the exact rel-pagination destination without navigating",()=>{
   const {context}=load();
   const rel=el({text:"",attrs:{href:"../page/2?sort=recent#top",rel:"next"}});
   const document={querySelectorAll:(selector)=>selector==="link[rel]"?[rel]:[]};
-  const browser={currentURI:{spec:"https://example.test/archive/page/1"},contentDocument:document};
+  const browser={currentURI:{spec:"https://example.test/archive/page/1"},contentDocument:document,loadURI:()=>{}};
   context.window.gBrowser={selectedTab:{linkedBrowser:browser}};
   const result=vm.runInContext("explainPagination(1)",context);
   assert.equal(result.success,true);
@@ -1866,4 +1866,89 @@ test("keyboard listener is removed on window unload (#56)",()=>{
   assert.equal(registry.keydown.length,0);
   dispatch({...event,_prevented:0});
   assert.equal(vm.runInContext("isCurrentTabPaused()",context),true);
+});
+
+test("settings imports reject duplicate JSON keys at every level (#44)",()=>{
+  const {context}=load();
+  context.document={createElement:()=>({matches:()=>true})};
+  context.Services.prefs.getBoolPref=()=>false;
+  const preview=(payload)=>vm.runInContext("previewSettings(payload)",Object.assign(context,{payload}));
+  assert.equal(preview('{"schemaVersion":1,"schemaVersion":1,"settings":{}}').success,false);
+  assert.deepEqual(JSON.parse(JSON.stringify(preview('{"schemaVersion":1,"schemaVersion":1,"settings":{}}').rejected)),["duplicate-keys"]);
+  assert.equal(preview('{"schemaVersion":1,"settings":{"next-shortcut":"Alt+]","next-shortcut":"Alt+P"}}').success,false);
+  assert.equal(preview('{"schemaVersion":1,"settings":{"next-shortcut":"Alt+]","\\u006eext-shortcut":"Alt+P"}}').success,false);
+  assert.equal(preview('{"schemaVersion":1,"settings":{"next-shortcut":"Alt+]","meta":{"next-shortcut":"Alt+P"}}}').success,true);
+  assert.equal(preview('{"schemaVersion":1,"settings":{"next-words":"}{\\"next-shortcut\\":"}}').success,true);
+  assert.equal(vm.runInContext("validateImportedSiteRules(value)",Object.assign(context,{value:'{"example.test":{"action":"url"},"example.test":{"action":"click"}}'})),false);
+  assert.equal(vm.runInContext("validateImportedSiteRules(value)",Object.assign(context,{value:'{"example.test":{"action":"url","action":"click"}}'})),false);
+  assert.equal(vm.runInContext("hasDuplicateJsonKeys('{\"a\":{\"a\":1}}')",context),false);
+  assert.equal(vm.runInContext("hasDuplicateJsonKeys('{\"a\":1,\"a\":2}')",context),true);
+  let writes=0;
+  context.Services.prefs.setStringPref=()=>{writes++};
+  context.Services.prompt.confirm=()=>true;
+  const imported=vm.runInContext("importSettings(payload)",Object.assign(context,{payload:'{"schemaVersion":1,"settings":{"next-shortcut":"Alt+]","next-shortcut":"Alt+P"}}'}));
+  assert.equal(imported.success,false);
+  assert.equal(writes,0);
+});
+
+test("inspector reports navigation-unavailable when browser APIs are missing (#55)",()=>{
+  const rel={tagName:"LINK",getAttribute:(n)=>({rel:"next",href:"/page/2"})[n]??null,hasAttribute:()=>false,classList:{contains:()=>false},getClientRects:()=>[]};
+  const document={baseURI:"https://example.test/page/1",querySelector:()=>null,querySelectorAll:(s)=>s==="link[rel]"?[rel]:[]};
+  const browser={currentURI:{spec:"https://example.test/page/1"},contentDocument:document};
+  const {context}=load({gBrowser:{selectedTab:{linkedBrowser:browser}}});
+  context.Services.prefs.getBoolPref=()=>false;
+  const explained=vm.runInContext("explainPagination(1)",context);
+  assert.equal(explained.success,false);
+  assert.equal(explained.reason,"navigation-unavailable");
+  assert.equal(explained.method,"document-rel");
+  browser.loadURI=()=>{};
+  assert.equal(vm.runInContext("explainPagination(1)",context).success,true);
+});
+
+test("numbered pagination respects the generated page cap and direction guard",()=>{
+  const {context}=load();
+  assert.equal(vm.runInContext("getNumberedPageUrl('https://x.test/?page=1000000',1)",context),null);
+  assert.equal(vm.runInContext("getNumberedPageUrl('https://x.test/?page=1000000',-1)",context),"https://x.test/?page=999999");
+  assert.equal(vm.runInContext("getNumberedPageUrl('https://x.test/page/1000000',1)",context),null);
+  let loaded=null;
+  const browser={currentURI:{spec:"https://example.test/page/2"},contentDocument:{querySelectorAll:()=>[]},loadURI:(uri)=>{loaded=uri}};
+  const rig=load({gBrowser:{selectedTab:{linkedBrowser:browser}}});
+  rig.context.Services.prefs.getBoolPref=()=>false;
+  vm.runInContext("jump(2)",rig.context);
+  vm.runInContext("jump(0)",rig.context);
+  assert.equal(loaded,null);
+  vm.runInContext("jump(1)",rig.context);
+  assert.equal(loaded,"https://example.test/page/3");
+});
+
+test("credential-bearing custom templates and observed links cannot validate fallbacks",()=>{
+  const {context}=load();
+  context.Services.prefs.getStringPref=(name,fallback)=>name.endsWith("site-rules")
+    ? JSON.stringify({"example.test":{pageTemplate:"https://user:pass@example.test/archive/{page}"}})
+    : fallback;
+  assert.equal(vm.runInContext("getCustomPageTemplate('https://user:pass@example.test/archive/2')",context),null);
+  assert.equal(vm.runInContext("getCustomPageUrl('https://user:pass@example.test/archive/2',3)",context),null);
+  assert.equal(vm.runInContext("validateImportedSiteRules(value)",Object.assign(context,{value:JSON.stringify({"example.test":{pageTemplate:"https://user:pass@example.test/archive/{page}"}})})),false);
+  const document={querySelectorAll:()=>[ {href:"https://user:pass@example.test/?page=3",getAttribute:()=>"https://user:pass@example.test/?page=3"} ]};
+  const result=vm.runInContext("validateNumberedFallback('https://example.test/?page=2','https://example.test/?page=3',document)",Object.assign(context,{document}));
+  assert.equal(result.valid,true);
+  assert.equal(result.reason,"no-observed-page-links");
+});
+
+test("infinite-scroll and excluded-widget selectors are case-insensitive (#53,#40)",()=>{
+  const {context}=load();
+  const feedDoc={querySelector:(selector)=>selector.includes('[class*="infinite-scroll" i]')?{}:null};
+  assert.equal(vm.runInContext("isInfiniteScrollPage(doc)",Object.assign(context,{doc:feedDoc})),true);
+  const upper={closest:(selector)=>selector.includes('[class*="carousel" i]')?{}:null};
+  assert.equal(vm.runInContext("isInExcludedWidgetContext(upper)",Object.assign(context,{upper})),true);
+});
+
+test("punctuation shortcut names are accepted and match by character (#56)",()=>{
+  const {context}=load();
+  assert.equal(vm.runInContext("parseShortcut('Alt+Plus').key",context),"+");
+  assert.equal(vm.runInContext("parseShortcut('Alt+Comma').key",context),",");
+  assert.equal(vm.runInContext("parseShortcut('Alt+BracketRight').key",context),"]");
+  assert.equal(vm.runInContext("parseShortcut('Alt+Semicolon').key",context),";");
+  const result=vm.runInContext("({plus:matches({key:'+',code:'Equal',altKey:true,ctrlKey:false,metaKey:false,shiftKey:false},'Alt+Plus'),comma:matches({key:',',code:'Comma',altKey:true,ctrlKey:false,metaKey:false,shiftKey:false},'Alt+Comma')})",context);
+  assert.deepEqual(JSON.parse(JSON.stringify(result)),{plus:true,comma:true});
 });

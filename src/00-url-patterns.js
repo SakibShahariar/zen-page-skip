@@ -1,6 +1,6 @@
 "use strict";
 
-const MOD_VERSION = "0.27.1";
+const MOD_VERSION = "0.27.2";
 const PREF_BRANCH = "zen-page-skip.";
 const DEFAULT_NEXT_SHORTCUT = "Alt+]";
 const DEFAULT_PREVIOUS_SHORTCUT = "Alt+[";
@@ -48,7 +48,7 @@ function validateNumberedFallback(currentUrl, targetUrl, document) {
       const href = anchor.href || anchor.getAttribute("href");
       if (!href) continue;
       const candidate = new URL(href, currentUrl);
-      if (candidate.origin !== origin) continue;
+      if (candidate.origin !== origin || candidate.username || candidate.password) continue;
       const page = getPageNumberFromUrl(candidate.href);
       if (page !== null) observedPages.add(page);
     }
@@ -74,7 +74,7 @@ function getNumberedPageUrl(url, direction) {
     const currentPage = Number.parseInt(match[match.length - 1], 10);
     if (!Number.isSafeInteger(currentPage) || currentPage < 1) continue;
     const nextPage = currentPage + direction;
-    if (!Number.isSafeInteger(nextPage) || nextPage < 1) return null;
+    if (!Number.isSafeInteger(nextPage) || nextPage < 1 || nextPage > 1000000) return null;
     const candidate = pattern.build(url, nextPage);
     return candidate !== url ? candidate : null;
   }
@@ -97,6 +97,10 @@ function getCustomPageTemplate(url) {
     const current = new URL(url);
     const marker = "ZENPAGESKIPMARKER";
     const templateUrl = new URL(template.replace("{page}", marker), current.href);
+    if (templateUrl.username || templateUrl.password) {
+      debugLog("custom-page-template-invalid", { reason: "credentials" });
+      return null;
+    }
     if (templateUrl.origin !== current.origin) {
       debugLog("custom-page-template-invalid", { reason: "cross-origin" });
       return null;
@@ -124,7 +128,7 @@ function getCustomPageUrl(url, page) {
   if (!info) return null;
   try {
     const target = new URL(info.template.replace("{page}", String(page)), info.current.href);
-    return target.origin === info.current.origin ? target.href : null;
+    return target.origin === info.current.origin && !target.username && !target.password ? target.href : null;
   } catch (error) {
     return null;
   }

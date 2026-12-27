@@ -3,6 +3,21 @@
 All notable changes to Zen Page Skip are documented here. This project follows
 semantic versioning for the Sine mod manifest in `theme.json`.
 
+## 0.27.2 - 2026-12-27
+
+### Fixed
+
+- Settings imports now reject duplicate JSON object keys (including
+  escape-equivalent keys) instead of silently collapsing them (#44).
+- The pagination inspector reports `navigation-unavailable` instead of
+  success when the browser navigation APIs execution needs are missing;
+  built-in numbered pagination no longer generates page 1,000,001, invalid
+  jump directions are ignored, and credential-bearing custom page templates
+  and observed page links cannot validate a numbered fallback.
+- Infinite-scroll and excluded-widget detection match class/id substrings
+  case-insensitively, and punctuation shortcut names such as `Plus` and
+  `Comma` are accepted.
+
 ## 0.27.1 - 2026-12-25
 
 ### Fixed

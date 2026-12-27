@@ -36,7 +36,98 @@ function exportSettings() {
   return JSON.stringify({ schemaVersion: 1, settings }, null, 2);
 }
 
+// JSON.parse silently collapses duplicate object keys (last value wins),
+// which can hide a second, conflicting settings or site-rule entry in an
+// import payload. Detect duplicates per object (with string escapes
+// decoded, so "\u0061" and "a" collide) before the payload is parsed.
+function hasDuplicateJsonKeys(input) {
+  if (typeof input !== "string") return false;
+  let index = 0;
+  const length = input.length;
+  const duplicateError = { duplicateJson: true };
+  const fail = () => { throw new Error("invalid-json"); };
+  const skipWhitespace = () => {
+    while (index < length && " \t\n\r".includes(input[index])) index++;
+  };
+  function parseString() {
+    index++;
+    let result = "";
+    while (index < length) {
+      const character = input[index++];
+      if (character === '"') return result;
+      if (character === "\\") {
+        if (index >= length) fail();
+        const escape = input[index++];
+        if (escape === "u") {
+          const hex = input.slice(index, index + 4);
+          if (!/^[0-9a-fA-F]{4}$/.test(hex)) fail();
+          result += String.fromCharCode(Number.parseInt(hex, 16));
+          index += 4;
+        } else {
+          const escapes = { n: "\n", t: "\t", r: "\r", b: "\b", f: "\f", '"': '"', "\\": "\\", "/": "/" };
+          if (!(escape in escapes)) fail();
+          result += escapes[escape];
+        }
+      } else {
+        result += character;
+      }
+    }
+    fail();
+  }
+  function parseValue(depth) {
+    if (depth > 100) throw duplicateError;
+    skipWhitespace();
+    const character = input[index];
+    if (character === '"') {
+      parseString();
+      return;
+    }
+    if (character === "{") {
+      index++;
+      const keys = new Set();
+      skipWhitespace();
+      if (input[index] === "}") { index++; return; }
+      for (;;) {
+        skipWhitespace();
+        if (input[index] !== '"') fail();
+        const key = parseString();
+        if (keys.has(key)) throw duplicateError;
+        keys.add(key);
+        skipWhitespace();
+        if (input[index++] !== ":") fail();
+        parseValue(depth + 1);
+        skipWhitespace();
+        if (input[index] === ",") { index++; continue; }
+        if (input[index] === "}") { index++; return; }
+        fail();
+      }
+    }
+    if (character === "[") {
+      index++;
+      skipWhitespace();
+      if (input[index] === "]") { index++; return; }
+      for (;;) {
+        parseValue(depth + 1);
+        skipWhitespace();
+        if (input[index] === ",") { index++; continue; }
+        if (input[index] === "]") { index++; return; }
+        fail();
+      }
+    }
+    const start = index;
+    while (index < length && !" \t\n\r,}]".includes(input[index])) index++;
+    if (index === start) fail();
+  }
+  try {
+    parseValue(0);
+    return false;
+  } catch (error) {
+    return error === duplicateError;
+  }
+}
+
 function validateImportedSiteRules(value) {
+  if (hasDuplicateJsonKeys(value)) return false;
   let rules;
   try {
     rules = JSON.parse(value);
@@ -142,6 +233,9 @@ function previewSettings(input) {
     payload = JSON.parse(input);
   } catch (error) {
     return { success: false, added: [], changed: [], unchanged: [], ignored: [], rejected: ["invalid JSON"] };
+  }
+  if (hasDuplicateJsonKeys(input)) {
+    return { success: false, added: [], changed: [], unchanged: [], ignored: [], rejected: ["duplicate-keys"] };
   }
   if (!payload || payload.schemaVersion !== 1 || !payload.settings ||
       typeof payload.settings !== "object" || Array.isArray(payload.settings)) {

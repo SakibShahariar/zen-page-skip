@@ -1,6 +1,6 @@
 "use strict";
 
-const MOD_VERSION = "0.27.1";
+const MOD_VERSION = "0.27.2";
 const PREF_BRANCH = "zen-page-skip.";
 const DEFAULT_NEXT_SHORTCUT = "Alt+]";
 const DEFAULT_PREVIOUS_SHORTCUT = "Alt+[";
@@ -48,7 +48,7 @@ function validateNumberedFallback(currentUrl, targetUrl, document) {
       const href = anchor.href || anchor.getAttribute("href");
       if (!href) continue;
       const candidate = new URL(href, currentUrl);
-      if (candidate.origin !== origin) continue;
+      if (candidate.origin !== origin || candidate.username || candidate.password) continue;
       const page = getPageNumberFromUrl(candidate.href);
       if (page !== null) observedPages.add(page);
     }
@@ -74,7 +74,7 @@ function getNumberedPageUrl(url, direction) {
     const currentPage = Number.parseInt(match[match.length - 1], 10);
     if (!Number.isSafeInteger(currentPage) || currentPage < 1) continue;
     const nextPage = currentPage + direction;
-    if (!Number.isSafeInteger(nextPage) || nextPage < 1) return null;
+    if (!Number.isSafeInteger(nextPage) || nextPage < 1 || nextPage > 1000000) return null;
     const candidate = pattern.build(url, nextPage);
     return candidate !== url ? candidate : null;
   }
@@ -97,6 +97,10 @@ function getCustomPageTemplate(url) {
     const current = new URL(url);
     const marker = "ZENPAGESKIPMARKER";
     const templateUrl = new URL(template.replace("{page}", marker), current.href);
+    if (templateUrl.username || templateUrl.password) {
+      debugLog("custom-page-template-invalid", { reason: "credentials" });
+      return null;
+    }
     if (templateUrl.origin !== current.origin) {
       debugLog("custom-page-template-invalid", { reason: "cross-origin" });
       return null;
@@ -124,7 +128,7 @@ function getCustomPageUrl(url, page) {
   if (!info) return null;
   try {
     const target = new URL(info.template.replace("{page}", String(page)), info.current.href);
-    return target.origin === info.current.origin ? target.href : null;
+    return target.origin === info.current.origin && !target.username && !target.password ? target.href : null;
   } catch (error) {
     return null;
   }
@@ -289,7 +293,98 @@ function exportSettings() {
   return JSON.stringify({ schemaVersion: 1, settings }, null, 2);
 }
 
+// JSON.parse silently collapses duplicate object keys (last value wins),
+// which can hide a second, conflicting settings or site-rule entry in an
+// import payload. Detect duplicates per object (with string escapes
+// decoded, so "\u0061" and "a" collide) before the payload is parsed.
+function hasDuplicateJsonKeys(input) {
+  if (typeof input !== "string") return false;
+  let index = 0;
+  const length = input.length;
+  const duplicateError = { duplicateJson: true };
+  const fail = () => { throw new Error("invalid-json"); };
+  const skipWhitespace = () => {
+    while (index < length && " \t\n\r".includes(input[index])) index++;
+  };
+  function parseString() {
+    index++;
+    let result = "";
+    while (index < length) {
+      const character = input[index++];
+      if (character === '"') return result;
+      if (character === "\\") {
+        if (index >= length) fail();
+        const escape = input[index++];
+        if (escape === "u") {
+          const hex = input.slice(index, index + 4);
+          if (!/^[0-9a-fA-F]{4}$/.test(hex)) fail();
+          result += String.fromCharCode(Number.parseInt(hex, 16));
+          index += 4;
+        } else {
+          const escapes = { n: "\n", t: "\t", r: "\r", b: "\b", f: "\f", '"': '"', "\\": "\\", "/": "/" };
+          if (!(escape in escapes)) fail();
+          result += escapes[escape];
+        }
+      } else {
+        result += character;
+      }
+    }
+    fail();
+  }
+  function parseValue(depth) {
+    if (depth > 100) throw duplicateError;
+    skipWhitespace();
+    const character = input[index];
+    if (character === '"') {
+      parseString();
+      return;
+    }
+    if (character === "{") {
+      index++;
+      const keys = new Set();
+      skipWhitespace();
+      if (input[index] === "}") { index++; return; }
+      for (;;) {
+        skipWhitespace();
+        if (input[index] !== '"') fail();
+        const key = parseString();
+        if (keys.has(key)) throw duplicateError;
+        keys.add(key);
+        skipWhitespace();
+        if (input[index++] !== ":") fail();
+        parseValue(depth + 1);
+        skipWhitespace();
+        if (input[index] === ",") { index++; continue; }
+        if (input[index] === "}") { index++; return; }
+        fail();
+      }
+    }
+    if (character === "[") {
+      index++;
+      skipWhitespace();
+      if (input[index] === "]") { index++; return; }
+      for (;;) {
+        parseValue(depth + 1);
+        skipWhitespace();
+        if (input[index] === ",") { index++; continue; }
+        if (input[index] === "]") { index++; return; }
+        fail();
+      }
+    }
+    const start = index;
+    while (index < length && !" \t\n\r,}]".includes(input[index])) index++;
+    if (index === start) fail();
+  }
+  try {
+    parseValue(0);
+    return false;
+  } catch (error) {
+    return error === duplicateError;
+  }
+}
+
 function validateImportedSiteRules(value) {
+  if (hasDuplicateJsonKeys(value)) return false;
   let rules;
   try {
     rules = JSON.parse(value);
@@ -395,6 +490,9 @@ function previewSettings(input) {
     payload = JSON.parse(input);
   } catch (error) {
     return { success: false, added: [], changed: [], unchanged: [], ignored: [], rejected: ["invalid JSON"] };
+  }
+  if (hasDuplicateJsonKeys(input)) {
+    return { success: false, added: [], changed: [], unchanged: [], ignored: [], rejected: ["duplicate-keys"] };
   }
   if (!payload || payload.schemaVersion !== 1 || !payload.settings ||
       typeof payload.settings !== "object" || Array.isArray(payload.settings)) {
@@ -860,7 +958,7 @@ function isInPaginationContext(element) {
 
 function isInExcludedWidgetContext(element) {
   try {
-    return Boolean(element.closest('[role="tablist"], [aria-roledescription="carousel"], [class*="carousel"], [id*="carousel"], [class*="slider"], [id*="slider"], [class*="recommend"], [id*="recommend"], [class*="post-navigation"], [id*="post-navigation"], [class*="article-navigation"], [id*="article-navigation"]'));
+    return Boolean(element.closest('[role="tablist"], [aria-roledescription="carousel"], [class*="carousel" i], [id*="carousel" i], [class*="slider" i], [id*="slider" i], [class*="recommend" i], [id*="recommend" i], [class*="post-navigation" i], [id*="post-navigation" i], [class*="article-navigation" i], [id*="article-navigation" i]'));
   } catch (error) {
     return true;
   }
@@ -950,7 +1048,7 @@ function getSiteRule(url) {
 
 function isInfiniteScrollPage(document) {
   try {
-    return Boolean(document.querySelector('[role="feed"], [data-infinite-scroll], [data-infinite-scroll-container], [class*="infinite-scroll"], [id*="infinite-scroll"]'));
+    return Boolean(document.querySelector('[role="feed"], [data-infinite-scroll], [data-infinite-scroll-container], [class*="infinite-scroll" i], [id*="infinite-scroll" i]'));
   } catch (error) {
     return false;
   }
@@ -1473,6 +1571,10 @@ function jump(direction) {
 }
 
 function jumpInternal(direction) {
+  if (direction !== 1 && direction !== -1) {
+    debugLog("navigation-aborted", { reason: "invalid-direction" });
+    return;
+  }
   debugLog("navigation-requested", { direction: direction === 1 ? "next" : "previous" });
   const tab = getActiveTab();
   const url = getCurrentUrl();
@@ -1536,7 +1638,7 @@ function jumpInternal(direction) {
   if (control) {
     const label = normalizedText(control) || "pagination control";
     const href = control.getAttribute("href");
-    const targetDescription = href ? describeControlTarget(href, url, label) : label;
+    const targetDescription = href ? describeControlTarget(href, document?.baseURI || url, label) : label;
     const controlTarget = href ? normalizeNavigationUrl(href, document?.baseURI || url) : null;
     if (href && !controlTarget) {
       showToast("Unsafe pagination destination blocked");
@@ -1663,6 +1765,7 @@ function explainPagination(direction = 1) {
     if (relUrl) {
       const hashOnly = isHashOnlyNavigation(normalizedUrl, relUrl);
       if (hashOnly && siteRule?.hashMode === "disable") return { success: false, direction: directionName, method: "document-rel", target: relUrl, action: "navigate", hashOnly, reason: "hash-pagination-disabled", matchedRule };
+      if (!hashOnly && !getNavigationCompatibility(tab).compatible) return { success: false, direction: directionName, method: "document-rel", target: relUrl, action: "navigate", hashOnly, reason: "navigation-unavailable", matchedRule };
       return { success: true, direction: directionName, method: "document-rel", target: relUrl, action: "navigate", hashOnly, reason: null, matchedRule };
     }
   }
@@ -1708,7 +1811,10 @@ function explainPagination(direction = 1) {
   if (!validation.valid) {
     return { success: false, direction: directionName, method: "numbered-url", target: null, reason: validation.reason || "numbered-url-rejected", matchedRule };
   }
-  return { success: true, direction: directionName, method: "numbered-url", target: nextUrl, action: "navigate", hashOnly: isHashOnlyNavigation(normalizedUrl, nextUrl), reason: null, matchedRule };
+  if (!numberedHashOnly && !getNavigationCompatibility(tab).compatible) {
+    return { success: false, direction: directionName, method: "numbered-url", target: nextUrl, action: "navigate", hashOnly: false, reason: "navigation-unavailable", matchedRule };
+  }
+  return { success: true, direction: directionName, method: "numbered-url", target: nextUrl, action: "navigate", hashOnly: numberedHashOnly, reason: null, matchedRule };
 }
 
 window.zenPageSkipExplainPagination = explainPagination;
@@ -1839,7 +1945,10 @@ function parseShortcut(shortcut) {
 
   const aliases = {
     esc: "escape", return: "enter", spacebar: " ", space: " ",
-    left: "arrowleft", right: "arrowright", up: "arrowup", down: "arrowdown"
+    left: "arrowleft", right: "arrowright", up: "arrowup", down: "arrowdown",
+    plus: "+", minus: "-", equal: "=", comma: ",", period: ".", slash: "/",
+    semicolon: ";", quote: "'", backslash: "\\", backtick: "`",
+    bracketleft: "[", bracketright: "]"
   };
   parsed.key = aliases[parts.at(-1)] || parts.at(-1);
   if (["ctrl", "control", "alt", "option", "shift", "meta", "cmd", "command", "super", "win", "windows"].includes(parsed.key)) return null;

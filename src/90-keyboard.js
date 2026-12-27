@@ -58,7 +58,10 @@ function parseShortcut(shortcut) {
 
   const aliases = {
     esc: "escape", return: "enter", spacebar: " ", space: " ",
-    left: "arrowleft", right: "arrowright", up: "arrowup", down: "arrowdown"
+    left: "arrowleft", right: "arrowright", up: "arrowup", down: "arrowdown",
+    plus: "+", minus: "-", equal: "=", comma: ",", period: ".", slash: "/",
+    semicolon: ";", quote: "'", backslash: "\\", backtick: "`",
+    bracketleft: "[", bracketright: "]"
   };
   parsed.key = aliases[parts.at(-1)] || parts.at(-1);
   if (["ctrl", "control", "alt", "option", "shift", "meta", "cmd", "command", "super", "win", "windows"].includes(parsed.key)) return null;

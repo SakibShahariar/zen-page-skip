@@ -96,7 +96,7 @@ function isInPaginationContext(element) {
 
 function isInExcludedWidgetContext(element) {
   try {
-    return Boolean(element.closest('[role="tablist"], [aria-roledescription="carousel"], [class*="carousel"], [id*="carousel"], [class*="slider"], [id*="slider"], [class*="recommend"], [id*="recommend"], [class*="post-navigation"], [id*="post-navigation"], [class*="article-navigation"], [id*="article-navigation"]'));
+    return Boolean(element.closest('[role="tablist"], [aria-roledescription="carousel"], [class*="carousel" i], [id*="carousel" i], [class*="slider" i], [id*="slider" i], [class*="recommend" i], [id*="recommend" i], [class*="post-navigation" i], [id*="post-navigation" i], [class*="article-navigation" i], [id*="article-navigation" i]'));
   } catch (error) {
     return true;
   }
@@ -186,7 +186,7 @@ function getSiteRule(url) {
 
 function isInfiniteScrollPage(document) {
   try {
-    return Boolean(document.querySelector('[role="feed"], [data-infinite-scroll], [data-infinite-scroll-container], [class*="infinite-scroll"], [id*="infinite-scroll"]'));
+    return Boolean(document.querySelector('[role="feed"], [data-infinite-scroll], [data-infinite-scroll-container], [class*="infinite-scroll" i], [id*="infinite-scroll" i]'));
   } catch (error) {
     return false;
   }

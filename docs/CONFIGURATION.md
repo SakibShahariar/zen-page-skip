@@ -23,7 +23,7 @@ Supported modifiers:
 - `Shift`
 - `Meta` / `Cmd` / `Command` / `Super` / `Win` / `Windows`
 
-`Ctrl` and `Cmd`/`Meta`/`Super` are distinct. Arrow aliases include `Left`, `Right`, `Up`, and `Down`; key aliases include `Esc`, `Return`, and `Space`. Supported keys are single characters (such as `P`, `]`, or `,`), the arrow keys, `F1`–`F24`, and navigation keys such as `Escape`, `Enter`, `Tab`, `Home`, `End`, `PageUp`, and `PageDown`; unrecognized multi-character key names are reported as invalid. Matching uses the key produced by the active keyboard layout (`event.key`), with `event.code` only as a fallback for the unshifted `]`/`[` defaults, so letter shortcuts follow the layout's labels rather than physical key positions.
+`Ctrl` and `Cmd`/`Meta`/`Super` are distinct. Arrow aliases include `Left`, `Right`, `Up`, and `Down`; key aliases include `Esc`, `Return`, and `Space`. Supported keys are single characters (such as `P`, `]`, or `,`), the arrow keys, `F1`–`F24`, navigation keys such as `Escape`, `Enter`, `Tab`, `Home`, `End`, `PageUp`, and `PageDown`, and punctuation names such as `Plus`, `Comma`, and `Period`; unrecognized multi-character key names are reported as invalid. Matching uses the key produced by the active keyboard layout (`event.key`), with `event.code` only as a fallback for the unshifted `]`/`[` defaults, so letter shortcuts follow the layout's labels rather than physical key positions.
 
 The mod warns about invalid shortcuts, duplicate bindings, and common browser-shortcut conflicts. These checks are best-effort because browser and operating-system bindings vary. Copy the current warnings from the browser console:
 
@@ -177,7 +177,7 @@ The mod rejects canonical self-navigation, repeated in-flight destinations, and 
 
 Automatically selected controls exclude disabled, download, submit, dialog/menu, and commonly destructive controls. User-configured selectors still pass through the same safety and exclusion checks. The extension does not fetch candidate URLs for validation; numbered fallback validation uses same-origin numbered links already present in the page.
 
-Settings import accepts schema version 1 only, with a 65,536-character input limit. Unknown setting keys are ignored; known values are type-checked, string values are limited to 8,192 characters, shortcut strings are parsed, and supported numeric settings are clamped. All known values are validated before writes begin. Existing preference values are snapshotted, and earlier writes are rolled back if a later preference write fails. If rollback itself fails, the import reports the failed restoration rather than claiming success.
+Settings import accepts schema version 1 only, with a 65,536-character input limit. Duplicate JSON object keys (including escape-equivalent keys) are rejected instead of being silently collapsed by JSON parsing. Unknown setting keys are ignored; known values are type-checked, string values are limited to 8,192 characters, shortcut strings are parsed, and supported numeric settings are clamped. All known values are validated before writes begin. Existing preference values are snapshotted, and earlier writes are rolled back if a later preference write fails. If rollback itself fails, the import reports the failed restoration rather than claiming success.
 
 Diagnostics are opt-in, stored only in memory, and limited to the latest 100 entries. The mod does not send telemetry or diagnostic data to a server.
 

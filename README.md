@@ -57,6 +57,15 @@ node --test
 
 `script.uc.js` is generated output; make implementation changes in `src/`. The numbered module filenames define concatenation order.
 
+To stage a distributable package with checksums (for a future release; nothing is published by this command):
+
+```sh
+node scripts/package.js
+(cd dist/zen-page-skip-<version> && sha256sum -c SHA256SUMS)
+```
+
+See `CHANGELOG.md` for the version history.
+
 GitHub Actions runs these checks on pushes and pull requests to `main`, using Node.js 22.
 
 ## Documentation
