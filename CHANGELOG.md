@@ -3,6 +3,21 @@
 All notable changes to Zen Page Skip are documented here. This project follows
 semantic versioning for the Sine mod manifest in `theme.json`.
 
+## 0.27.5 - 2026-12-28
+
+### Fixed
+
+- Head `<link rel="next">`/`rel="prev"` pagination (for example on
+  WordPress/GeneratePress sites such as jav.guru) was being rejected: the
+  computed-style hidden check introduced for controls also matched link
+  elements, whose computed `display` is always `none`. Link metadata is now
+  exempt from the ancestor/computed-style checks again.
+- Pagination containers using `paging`/`pagenavi`/`paginate` class or id
+  names (for example `nav.paging-navigation`) are now recognized as
+  pagination context, labels such as `Next →` match by their bare
+  directional text, and XenForo-style `/page-2` URLs are supported as a
+  numbered pagination pattern.
+
 ## 0.27.4 - 2026-12-28
 
 First tagged GitHub release, consolidating the 0.27.1–0.27.3 changes below.

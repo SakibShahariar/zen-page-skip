@@ -110,8 +110,8 @@ test("handles inaccessible contentDocument and nested editable fields",()=>{
 
 test("covers numbered URL patterns and refuses page zero",()=>{
   const {context}=load();
-  const values=vm.runInContext("PAGE_PATTERNS.map((p,i)=>p.build(['https://x.test/?page=3','https://x.test/?p=3','https://x.test/page/3/','https://x.test/#page=3'][i],4))",context);
-  assert.deepEqual(JSON.parse(JSON.stringify(values)),["https://x.test/?page=4","https://x.test/?p=4","https://x.test/page/4/","https://x.test/#page=4"]);
+  const values=vm.runInContext("PAGE_PATTERNS.map((p,i)=>p.build(['https://x.test/?page=3','https://x.test/?p=3','https://x.test/page/3/','https://x.test/threads/topic.9/page-3','https://x.test/#page=3'][i],4))",context);
+  assert.deepEqual(JSON.parse(JSON.stringify(values)),["https://x.test/?page=4","https://x.test/?p=4","https://x.test/page/4/","https://x.test/threads/topic.9/page-4","https://x.test/#page=4"]);
   assert.equal(vm.runInContext("getNumberedPageUrl('https://x.test/?page=1',-1)",context),null);
 });
 
@@ -1222,7 +1222,7 @@ test("creates an opt-in troubleshooting report with version and sanitized local 
   vm.runInContext("debugLog('candidate-scored',{label:'Private page heading',target:'https://secret.example/page?token=abc',tag:'A',score:90,threshold:70,accepted:true})",context);
   const report=JSON.parse(vm.runInContext("createTroubleshootingReport()",context));
   assert.equal(report.product,"Zen Page Skip");
-  assert.equal(report.version,"0.27.4");
+  assert.equal(report.version,"0.27.5");
   assert.deepEqual(JSON.parse(JSON.stringify(report.browser)),{name:"Zen Browser",version:"1.99"});
   assert.equal(report.diagnostics.length,1);
   assert.equal(report.privacy.pageContentIncluded,false);
@@ -1971,4 +1971,77 @@ test("imports reject canonical-duplicate host rules and precedence is locale-ind
     assert.equal(vm.runInContext("getSiteRule('https://example.test/').action",rig.context),"click");
     assert.equal(vm.runInContext("getMatchedSiteRulePattern('https://example.test/')",rig.context),"EXAMPLE.test");
   }
+});
+
+test("head rel pagination links are not rejected by computed display:none (#35)",()=>{
+  const {context}=load();
+  const link={
+    tagName:"LINK",
+    getAttribute:(name)=>({rel:"next",href:"https://jav.guru/page/2/"})[name]??null,
+    hasAttribute:()=>false,classList:{contains:()=>false},closest:()=>null,
+    getClientRects:()=>[],
+    ownerDocument:{defaultView:{getComputedStyle:()=>({display:"none",visibility:"visible"})}}
+  };
+  const document={baseURI:"https://jav.guru/",querySelectorAll:()=>[link]};
+  const anchor=el({attrs:{href:"/page/2/"},pagination:true});
+  anchor.ownerDocument={defaultView:{getComputedStyle:()=>({display:"none",visibility:"visible"})}};
+  const result=vm.runInContext("({linkDisabled:isDisabled(link),anchorDisabled:isDisabled(anchor),rel:findRelPaginationUrl(1,document,'https://jav.guru/')})",Object.assign(context,{link,anchor,document}));
+  assert.equal(result.linkDisabled,false);
+  assert.equal(result.anchorDisabled,true);
+  assert.equal(result.rel,"https://jav.guru/page/2/");
+});
+
+test("jav.guru-style paging navigation resolves through the head rel link",()=>{
+  let loaded=null;
+  const link={
+    tagName:"LINK",
+    getAttribute:(name)=>({rel:"next",href:"https://jav.guru/page/2/"})[name]??null,
+    hasAttribute:()=>false,classList:{contains:()=>false},closest:()=>null,
+    getClientRects:()=>[],
+    ownerDocument:{defaultView:{getComputedStyle:()=>({display:"none",visibility:"visible"})}}
+  };
+  const next=el({text:"Next →",attrs:{href:"/page/2/"}});
+  next.className="next page-numbers";
+  const older=el({text:"Older posts",attrs:{href:"/page/2/"}});
+  const document={
+    baseURI:"https://jav.guru/",
+    querySelector:()=>null,
+    querySelectorAll:(selector)=>selector==="link[rel]"?[link]:[older,next]
+  };
+  const browser={currentURI:{spec:"https://jav.guru/"},contentDocument:document,loadURI:(uri)=>{loaded=uri}};
+  const {context}=load({gBrowser:{selectedTab:{linkedBrowser:browser}}});
+  context.Services.prefs.getBoolPref=()=>false;
+  const explained=vm.runInContext("explainPagination(1)",context);
+  assert.equal(explained.success,true);
+  assert.equal(explained.method,"document-rel");
+  assert.equal(explained.target,"https://jav.guru/page/2/");
+  vm.runInContext("jump(1)",context);
+  assert.equal(loaded,"https://jav.guru/page/2/");
+});
+
+test("paging containers and arrow-suffixed labels are recognized (#35,#40)",()=>{
+  const {context}=load();
+  const pagingEl={closest:(selector)=>selector.includes('[class*="paging" i]')?{}:null};
+  assert.equal(vm.runInContext("isInPaginationContext(pagingEl)",Object.assign(context,{pagingEl})),true);
+  const control=el({text:"Next →",attrs:{href:"/page/2/"}});
+  control.className="next page-numbers";
+  const document={querySelector:()=>null,querySelectorAll:()=>[control]};
+  const browser={currentURI:{spec:"https://jav.guru/"},contentDocument:document};
+  const rig=load({gBrowser:{selectedTab:{linkedBrowser:browser}}});
+  assert.equal(vm.runInContext("findPaginationControl(1)",rig.context),control);
+  const prev=el({text:"← Previous",attrs:{href:"/page/1/"}});
+  prev.className="prev page-numbers";
+  const prevDoc={querySelector:()=>null,querySelectorAll:()=>[prev]};
+  const prevBrowser={currentURI:{spec:"https://jav.guru/page/2/"},contentDocument:prevDoc};
+  const prevRig=load({gBrowser:{selectedTab:{linkedBrowser:prevBrowser}}});
+  assert.equal(vm.runInContext("findPaginationControl(-1)",prevRig.context),prev);
+});
+
+test("forum-style /page-2 URLs paginate by number",()=>{
+  const {context}=load();
+  assert.equal(vm.runInContext("getPageNumberFromUrl('https://forum.example/threads/topic.42/page-3')",context),3);
+  assert.equal(vm.runInContext("getNumberedPageUrl('https://forum.example/threads/topic.42/page-3',1)",context),"https://forum.example/threads/topic.42/page-4");
+  assert.equal(vm.runInContext("getNumberedPageUrl('https://forum.example/threads/topic.42/page-3',-1)",context),"https://forum.example/threads/topic.42/page-2");
+  assert.equal(vm.runInContext("getNumberedPageUrl('https://forum.example/threads/topic.42/page-1',-1)",context),null);
+  assert.equal(vm.runInContext("getSpecificPageUrl('https://forum.example/threads/topic.42/page-3?x=1',7)",context),"https://forum.example/threads/topic.42/page-7?x=1");
 });

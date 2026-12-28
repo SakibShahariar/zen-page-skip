@@ -1,6 +1,6 @@
 "use strict";
 
-const MOD_VERSION = "0.27.4";
+const MOD_VERSION = "0.27.5";
 const PREF_BRANCH = "zen-page-skip.";
 const DEFAULT_NEXT_SHORTCUT = "Alt+]";
 const DEFAULT_PREVIOUS_SHORTCUT = "Alt+[";
@@ -17,6 +17,7 @@ const PAGE_PATTERNS = [
   { regex: /([?&])page=(\d+)/i, build: (url, page) => url.replace(/([?&])page=\d+/i, `$1page=${page}`) },
   { regex: /([?&])p=(\d+)/i, build: (url, page) => url.replace(/([?&])p=\d+/i, `$1p=${page}`) },
   { regex: /\/page\/(\d+)/i, build: (url, page) => url.replace(/\/page\/\d+/i, `/page/${page}`) },
+  { regex: /\/page-(\d+)/i, build: (url, page) => url.replace(/\/page-\d+(?=[/?#]|$)/i, `/page-${page}`) },
   { regex: /(#page=)(\d+)/i, build: (url, page) => url.replace(/#page=\d+/i, `#page=${page}`) }
 ];
 
@@ -924,7 +925,7 @@ function matchesWords(text, words) {
   return words.includes(text);
 }
 
-const PAGINATION_CONTEXT_SELECTOR = 'nav[aria-label*="pagination" i], [role="navigation"][aria-label*="pagination" i], nav[class*="pagination" i], [role="navigation"][class*="pagination" i], [class*="pagination" i], [id*="pagination" i], [class*="pager" i], [id*="pager" i]';
+const PAGINATION_CONTEXT_SELECTOR = 'nav[aria-label*="pagination" i], [role="navigation"][aria-label*="pagination" i], nav[class*="pagination" i], [role="navigation"][class*="pagination" i], [class*="pagination" i], [id*="pagination" i], [class*="paging" i], [id*="paging" i], [class*="pagenavi" i], [id*="pagenavi" i], [class*="paginate" i], [id*="paginate" i], [class*="pager" i], [id*="pager" i]';
 
 function isDisabled(element) {
   if (element.hasAttribute("disabled") ||
@@ -935,17 +936,23 @@ function isDisabled(element) {
     element.getAttribute("aria-disabled") === "true" ||
     element.getAttribute("aria-current") === "page" ||
     element.classList?.contains("disabled") === true) return true;
-  try {
-    if (element.closest?.('[aria-hidden="true"], [inert]')) return true;
-  } catch (error) {
-    return true;
-  }
-  try {
-    const view = element.ownerDocument?.defaultView;
-    const style = typeof view?.getComputedStyle === "function" ? view.getComputedStyle(element) : null;
-    if (style && (style.visibility === "hidden" || style.visibility === "collapse" || style.display === "none")) return true;
-  } catch (error) {
-    return true;
+  // Head <link rel="next"> elements are metadata, never rendered: their
+  // computed display is "none" and they have no layout box, so the
+  // ancestor/computed-style checks below must not reject them.
+  const isLinkElement = element.tagName?.toLowerCase() === "link";
+  if (!isLinkElement) {
+    try {
+      if (element.closest?.('[aria-hidden="true"], [inert]')) return true;
+    } catch (error) {
+      return true;
+    }
+    try {
+      const view = element.ownerDocument?.defaultView;
+      const style = typeof view?.getComputedStyle === "function" ? view.getComputedStyle(element) : null;
+      if (style && (style.visibility === "hidden" || style.visibility === "collapse" || style.display === "none")) return true;
+    } catch (error) {
+      return true;
+    }
   }
   // Head <link rel="next"> / <link rel="prev"> elements are not rendered,
   // but are valid and preferred pagination metadata.
@@ -1116,7 +1123,8 @@ function findPaginationControl(direction) {
       continue;
     }
 
-    const exactLabel = matchesWords(text, words);
+    const bareText = text.replace(/[>»›→<«‹←]/g, "").replace(/\s+/g, " ").trim();
+    const exactLabel = matchesWords(text, words) || (bareText !== text && matchesWords(bareText, words));
     const symbolLabel = symbols.includes(text);
     const inPagination = isInPaginationContext(element);
     const rel = hasRel(element, direction);

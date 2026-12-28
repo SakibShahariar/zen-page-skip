@@ -1,6 +1,6 @@
 "use strict";
 
-const MOD_VERSION = "0.27.4";
+const MOD_VERSION = "0.27.5";
 const PREF_BRANCH = "zen-page-skip.";
 const DEFAULT_NEXT_SHORTCUT = "Alt+]";
 const DEFAULT_PREVIOUS_SHORTCUT = "Alt+[";
@@ -17,6 +17,7 @@ const PAGE_PATTERNS = [
   { regex: /([?&])page=(\d+)/i, build: (url, page) => url.replace(/([?&])page=\d+/i, `$1page=${page}`) },
   { regex: /([?&])p=(\d+)/i, build: (url, page) => url.replace(/([?&])p=\d+/i, `$1p=${page}`) },
   { regex: /\/page\/(\d+)/i, build: (url, page) => url.replace(/\/page\/\d+/i, `/page/${page}`) },
+  { regex: /\/page-(\d+)/i, build: (url, page) => url.replace(/\/page-\d+(?=[/?#]|$)/i, `/page-${page}`) },
   { regex: /(#page=)(\d+)/i, build: (url, page) => url.replace(/#page=\d+/i, `#page=${page}`) }
 ];
 
