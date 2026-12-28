@@ -3,6 +3,15 @@
 All notable changes to Zen Page Skip are documented here. This project follows
 semantic versioning for the Sine mod manifest in `theme.json`.
 
+## 0.27.3 - 2026-12-28
+
+### Fixed
+
+- Settings imports reject site rules whose hostnames duplicate after
+  canonicalization (for example `EXAMPLE.test` alongside `example.test`),
+  and equal-specificity rule precedence now uses a locale-independent
+  tie-break instead of environment-dependent string collation.
+
 ## 0.27.2 - 2026-12-27
 
 ### Fixed

@@ -1221,7 +1221,7 @@ test("creates an opt-in troubleshooting report with version and sanitized local 
   vm.runInContext("debugLog('candidate-scored',{label:'Private page heading',target:'https://secret.example/page?token=abc',tag:'A',score:90,threshold:70,accepted:true})",context);
   const report=JSON.parse(vm.runInContext("createTroubleshootingReport()",context));
   assert.equal(report.product,"Zen Page Skip");
-  assert.equal(report.version,"0.27.2");
+  assert.equal(report.version,"0.27.3");
   assert.deepEqual(JSON.parse(JSON.stringify(report.browser)),{name:"Zen Browser",version:"1.99"});
   assert.equal(report.diagnostics.length,1);
   assert.equal(report.privacy.pageContentIncluded,false);
@@ -1951,4 +1951,23 @@ test("punctuation shortcut names are accepted and match by character (#56)",()=>
   assert.equal(vm.runInContext("parseShortcut('Alt+Semicolon').key",context),";");
   const result=vm.runInContext("({plus:matches({key:'+',code:'Equal',altKey:true,ctrlKey:false,metaKey:false,shiftKey:false},'Alt+Plus'),comma:matches({key:',',code:'Comma',altKey:true,ctrlKey:false,metaKey:false,shiftKey:false},'Alt+Comma')})",context);
   assert.deepEqual(JSON.parse(JSON.stringify(result)),{plus:true,comma:true});
+});
+
+test("imports reject canonical-duplicate host rules and precedence is locale-independent (#50)",()=>{
+  const {context}=load();
+  const valid=(rules)=>vm.runInContext("validateImportedSiteRules(value)",Object.assign(context,{value:JSON.stringify(rules)}));
+  assert.equal(valid({"EXAMPLE.test":{action:"click"},"example.test":{action:"url"}}),false);
+  assert.equal(valid({"*.EXAMPLE.test":{action:"click"},"*.example.test":{action:"url"}}),false);
+  assert.equal(valid({"EXAMPLE.test":{action:"click"},"*.example.test":{action:"url"}}),true);
+  assert.equal(valid({"example.test":{action:"click"},"other.test":{action:"url"}}),true);
+  const orders=[
+    {"EXAMPLE.test":{action:"click"},"example.test":{action:"url"}},
+    {"example.test":{action:"url"},"EXAMPLE.test":{action:"click"}}
+  ];
+  for(const rules of orders){
+    const rig=load();
+    rig.context.Services.prefs.getStringPref=(name,fallback)=>name.endsWith("site-rules")?JSON.stringify(rules):fallback;
+    assert.equal(vm.runInContext("getSiteRule('https://example.test/').action",rig.context),"click");
+    assert.equal(vm.runInContext("getMatchedSiteRulePattern('https://example.test/')",rig.context),"EXAMPLE.test");
+  }
 });

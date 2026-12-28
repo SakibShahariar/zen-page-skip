@@ -145,6 +145,7 @@ function validateImportedSiteRules(value) {
   ]);
   const validHost = /^(?:\*\.)?[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/i;
 
+  const seenCanonicalHosts = new Set();
   for (const [pattern, rule] of entries) {
     const hostnamePattern = pattern.startsWith("*.") ? pattern.slice(2) : pattern;
     const labels = hostnamePattern.split(".");
@@ -153,6 +154,9 @@ function validateImportedSiteRules(value) {
         /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/i.test(label));
     if (!validHost.test(pattern) || !validHostname ||
         !rule || typeof rule !== "object" || Array.isArray(rule)) return false;
+    const canonicalHost = (pattern.startsWith("*.") ? "*." : "") + canonicalizeHostname(hostnamePattern);
+    if (seenCanonicalHosts.has(canonicalHost)) return false;
+    seenCanonicalHosts.add(canonicalHost);
     for (const key of Object.keys(rule)) {
       if (!allowedKeys.has(key)) return false;
     }

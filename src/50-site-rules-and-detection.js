@@ -161,7 +161,7 @@ function getSiteRule(url) {
       const matches = wildcard ? hostname !== host && hostname.endsWith("." + host) : hostname === host;
       return { pattern, rule, wildcard, host, matches };
     }).filter((entry) => entry.matches)
-      .sort((a, b) => Number(a.wildcard) - Number(b.wildcard) || b.host.length - a.host.length || a.pattern.localeCompare(b.pattern));
+      .sort((a, b) => Number(a.wildcard) - Number(b.wildcard) || b.host.length - a.host.length || (a.pattern < b.pattern ? -1 : a.pattern > b.pattern ? 1 : 0));
     const rule = entries[0]?.rule;
     if (!rule || typeof rule !== "object" || Array.isArray(rule)) return null;
     const cleanSelector = (value) => typeof value === "string" && value.length <= 512 ? value.trim() : "";

@@ -1,6 +1,6 @@
 "use strict";
 
-const MOD_VERSION = "0.27.2";
+const MOD_VERSION = "0.27.3";
 const PREF_BRANCH = "zen-page-skip.";
 const DEFAULT_NEXT_SHORTCUT = "Alt+]";
 const DEFAULT_PREVIOUS_SHORTCUT = "Alt+[";

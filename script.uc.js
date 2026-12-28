@@ -1,6 +1,6 @@
 "use strict";
 
-const MOD_VERSION = "0.27.2";
+const MOD_VERSION = "0.27.3";
 const PREF_BRANCH = "zen-page-skip.";
 const DEFAULT_NEXT_SHORTCUT = "Alt+]";
 const DEFAULT_PREVIOUS_SHORTCUT = "Alt+[";
@@ -402,6 +402,7 @@ function validateImportedSiteRules(value) {
   ]);
   const validHost = /^(?:\*\.)?[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/i;
 
+  const seenCanonicalHosts = new Set();
   for (const [pattern, rule] of entries) {
     const hostnamePattern = pattern.startsWith("*.") ? pattern.slice(2) : pattern;
     const labels = hostnamePattern.split(".");
@@ -410,6 +411,9 @@ function validateImportedSiteRules(value) {
         /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/i.test(label));
     if (!validHost.test(pattern) || !validHostname ||
         !rule || typeof rule !== "object" || Array.isArray(rule)) return false;
+    const canonicalHost = (pattern.startsWith("*.") ? "*." : "") + canonicalizeHostname(hostnamePattern);
+    if (seenCanonicalHosts.has(canonicalHost)) return false;
+    seenCanonicalHosts.add(canonicalHost);
     for (const key of Object.keys(rule)) {
       if (!allowedKeys.has(key)) return false;
     }
@@ -1023,7 +1027,7 @@ function getSiteRule(url) {
       const matches = wildcard ? hostname !== host && hostname.endsWith("." + host) : hostname === host;
       return { pattern, rule, wildcard, host, matches };
     }).filter((entry) => entry.matches)
-      .sort((a, b) => Number(a.wildcard) - Number(b.wildcard) || b.host.length - a.host.length || a.pattern.localeCompare(b.pattern));
+      .sort((a, b) => Number(a.wildcard) - Number(b.wildcard) || b.host.length - a.host.length || (a.pattern < b.pattern ? -1 : a.pattern > b.pattern ? 1 : 0));
     const rule = entries[0]?.rule;
     if (!rule || typeof rule !== "object" || Array.isArray(rule)) return null;
     const cleanSelector = (value) => typeof value === "string" && value.length <= 512 ? value.trim() : "";
@@ -1716,7 +1720,7 @@ function getMatchedSiteRulePattern(url) {
       const matches = wildcard ? canonical !== host && canonical.endsWith("." + host) : canonical === host;
       return { pattern, wildcard, host, matches };
     }).filter((entry) => entry.matches)
-      .sort((a, b) => Number(a.wildcard) - Number(b.wildcard) || b.host.length - a.host.length || a.pattern.localeCompare(b.pattern))[0]?.pattern || null;
+      .sort((a, b) => Number(a.wildcard) - Number(b.wildcard) || b.host.length - a.host.length || (a.pattern < b.pattern ? -1 : a.pattern > b.pattern ? 1 : 0))[0]?.pattern || null;
   } catch (error) {
     return null;
   }

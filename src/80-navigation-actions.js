@@ -322,7 +322,7 @@ function getMatchedSiteRulePattern(url) {
       const matches = wildcard ? canonical !== host && canonical.endsWith("." + host) : canonical === host;
       return { pattern, wildcard, host, matches };
     }).filter((entry) => entry.matches)
-      .sort((a, b) => Number(a.wildcard) - Number(b.wildcard) || b.host.length - a.host.length || a.pattern.localeCompare(b.pattern))[0]?.pattern || null;
+      .sort((a, b) => Number(a.wildcard) - Number(b.wildcard) || b.host.length - a.host.length || (a.pattern < b.pattern ? -1 : a.pattern > b.pattern ? 1 : 0))[0]?.pattern || null;
   } catch (error) {
     return null;
   }
