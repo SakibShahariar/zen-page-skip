@@ -14,6 +14,7 @@ test("Sine manifest loads the generated entry point in browser windows", () => {
 test("manifest version, script version, and changelog agree for packaging", () => {
   const manifest = JSON.parse(fs.readFileSync(path.join(__dirname, "../theme.json"), "utf8"));
   assert.match(manifest.version, /^\d+\.\d+\.\d+$/);
+  assert.equal(Number.isNaN(Date.parse(manifest.updatedAt)), false);
   const modVersion = /const MOD_VERSION = "([^"]+)";/.exec(source)?.[1];
   assert.equal(modVersion, manifest.version);
   const changelog = fs.readFileSync(path.join(__dirname, "../CHANGELOG.md"), "utf8");
@@ -1221,7 +1222,7 @@ test("creates an opt-in troubleshooting report with version and sanitized local 
   vm.runInContext("debugLog('candidate-scored',{label:'Private page heading',target:'https://secret.example/page?token=abc',tag:'A',score:90,threshold:70,accepted:true})",context);
   const report=JSON.parse(vm.runInContext("createTroubleshootingReport()",context));
   assert.equal(report.product,"Zen Page Skip");
-  assert.equal(report.version,"0.27.3");
+  assert.equal(report.version,"0.27.4");
   assert.deepEqual(JSON.parse(JSON.stringify(report.browser)),{name:"Zen Browser",version:"1.99"});
   assert.equal(report.diagnostics.length,1);
   assert.equal(report.privacy.pageContentIncluded,false);

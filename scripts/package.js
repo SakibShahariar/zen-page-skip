@@ -7,6 +7,12 @@ const manifest = JSON.parse(fs.readFileSync(path.join(root, "theme.json"), "utf8
 if (!/^\d+\.\d+\.\d+$/.test(manifest.version || "")) {
   throw new Error("theme.json version must be semantic MAJOR.MINOR.PATCH");
 }
+// Sine detects mod updates by comparing theme.json `updatedAt` timestamps
+// (new Date(installed) < new Date(remote)); a published manifest without a
+// valid `updatedAt` can leave installed copies stuck on older code.
+if (!manifest.updatedAt || Number.isNaN(Date.parse(manifest.updatedAt))) {
+  throw new Error("theme.json updatedAt must be a valid ISO timestamp for Sine update detection");
+}
 const versionSource = fs.readFileSync(path.join(root, "src/00-url-patterns.js"), "utf8");
 const modVersion = /const MOD_VERSION = "([^"]+)";/.exec(versionSource)?.[1];
 if (modVersion !== manifest.version) {

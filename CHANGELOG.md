@@ -3,6 +3,14 @@
 All notable changes to Zen Page Skip are documented here. This project follows
 semantic versioning for the Sine mod manifest in `theme.json`.
 
+## 0.27.4 - 2026-12-28
+
+First tagged GitHub release, consolidating the 0.27.1–0.27.3 changes below.
+The Sine manifest now carries an explicit `updatedAt` timestamp so Sine can
+detect this update for installed copies, and release packaging fails if the
+manifest version or `updatedAt` is missing or invalid. No script behavior
+changes relative to 0.27.3.
+
 ## 0.27.3 - 2026-12-28
 
 ### Fixed
