@@ -110,8 +110,8 @@ test("handles inaccessible contentDocument and nested editable fields",()=>{
 
 test("covers numbered URL patterns and refuses page zero",()=>{
   const {context}=load();
-  const values=vm.runInContext("PAGE_PATTERNS.map((p,i)=>p.build(['https://x.test/?page=3','https://x.test/?p=3','https://x.test/page/3/','https://x.test/threads/topic.9/page-3','https://x.test/#page=3'][i],4))",context);
-  assert.deepEqual(JSON.parse(JSON.stringify(values)),["https://x.test/?page=4","https://x.test/?p=4","https://x.test/page/4/","https://x.test/threads/topic.9/page-4","https://x.test/#page=4"]);
+  const values=vm.runInContext("PAGE_PATTERNS.map((p,i)=>p.build(['https://x.test/?page=3','https://x.test/?p=3','https://x.test/page/3/','https://x.test/threads/topic.9/page-3','https://x.test/list/pg-3','https://x.test/#page=3'][i],4))",context);
+  assert.deepEqual(JSON.parse(JSON.stringify(values)),["https://x.test/?page=4","https://x.test/?p=4","https://x.test/page/4/","https://x.test/threads/topic.9/page-4","https://x.test/list/pg-4","https://x.test/#page=4"]);
   assert.equal(vm.runInContext("getNumberedPageUrl('https://x.test/?page=1',-1)",context),null);
 });
 
@@ -1222,7 +1222,7 @@ test("creates an opt-in troubleshooting report with version and sanitized local 
   vm.runInContext("debugLog('candidate-scored',{label:'Private page heading',target:'https://secret.example/page?token=abc',tag:'A',score:90,threshold:70,accepted:true})",context);
   const report=JSON.parse(vm.runInContext("createTroubleshootingReport()",context));
   assert.equal(report.product,"Zen Page Skip");
-  assert.equal(report.version,"0.27.5");
+  assert.equal(report.version,"0.27.6");
   assert.deepEqual(JSON.parse(JSON.stringify(report.browser)),{name:"Zen Browser",version:"1.99"});
   assert.equal(report.diagnostics.length,1);
   assert.equal(report.privacy.pageContentIncluded,false);
@@ -2044,4 +2044,34 @@ test("forum-style /page-2 URLs paginate by number",()=>{
   assert.equal(vm.runInContext("getNumberedPageUrl('https://forum.example/threads/topic.42/page-3',-1)",context),"https://forum.example/threads/topic.42/page-2");
   assert.equal(vm.runInContext("getNumberedPageUrl('https://forum.example/threads/topic.42/page-1',-1)",context),null);
   assert.equal(vm.runInContext("getSpecificPageUrl('https://forum.example/threads/topic.42/page-3?x=1',7)",context),"https://forum.example/threads/topic.42/page-7?x=1");
+});
+
+test("sextb-style /pg- listing pagination is numbered and control-detectable",()=>{
+  const {context}=load();
+  const base="https://sextb.net/jav-censored-ljc2ryki";
+  assert.equal(vm.runInContext("getPageNumberFromUrl('https://sextb.net/jav-censored-ljc2ryki/pg-2')",context),2);
+  assert.equal(vm.runInContext("getNumberedPageUrl('https://sextb.net/jav-censored-ljc2ryki/pg-2',1)",context),base+"/pg-3");
+  assert.equal(vm.runInContext("getNumberedPageUrl('https://sextb.net/jav-censored-ljc2ryki/pg-2',-1)",context),base+"/pg-1");
+  assert.equal(vm.runInContext("getNumberedPageUrl('https://sextb.net/jav-censored-ljc2ryki/pg-1',-1)",context),null);
+  assert.equal(vm.runInContext("getSpecificPageUrl('https://sextb.net/jav-censored-ljc2ryki/pg-2',9)",context),base+"/pg-9");
+  assert.equal(vm.runInContext("getNumberedPageUrl('https://sextb.net/jav-censored-ljc2ryki',1)",context),null);
+
+  const numbered=(n)=>el({text:String(n),attrs:{href:`/jav-censored-ljc2ryki/pg-${n}`},pagination:true});
+  const desktopNext=el({text:"Next ›",attrs:{href:"/jav-censored-ljc2ryki/pg-2"},pagination:true});
+  const mobileNext=el({text:"Next ›",attrs:{href:"/jav-censored-ljc2ryki/pg-2"},pagination:true});
+  mobileNext.getClientRects=()=>[];
+  const document={querySelector:()=>null,querySelectorAll:()=>[numbered(2),numbered(3),numbered(200),desktopNext,mobileNext]};
+  const browser={currentURI:{spec:base},contentDocument:document};
+  const rig=load({gBrowser:{selectedTab:{linkedBrowser:browser}}});
+  assert.equal(vm.runInContext("findPaginationControl(1)",rig.context),desktopNext);
+
+  const prev=el({text:"‹ Prev",attrs:{href:"/jav-censored-ljc2ryki/pg-1"},pagination:true});
+  const prevDoc={querySelector:()=>null,querySelectorAll:()=>[numbered(1),prev,numbered(3)]};
+  const prevBrowser={currentURI:{spec:base+"/pg-2"},contentDocument:prevDoc};
+  const prevRig=load({gBrowser:{selectedTab:{linkedBrowser:prevBrowser}}});
+  assert.equal(vm.runInContext("findPaginationControl(-1)",prevRig.context),prev);
+  const validation=vm.runInContext("validateNumberedFallback(current,target,document)",Object.assign(prevRig.context,{
+    current:base+"/pg-2",target:base+"/pg-3",document:prevDoc
+  }));
+  assert.equal(validation.valid,true);
 });

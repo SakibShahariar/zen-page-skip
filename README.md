@@ -29,7 +29,7 @@ Change or disable individual shortcuts in **Settings → Sine Mods → Zen Page 
 ## Features
 
 - Finds pagination controls through page metadata, labels, and recognizable controls.
-- Supports numbered URL patterns such as `?page=3`, `/page/3/`, and `#page=3`.
+- Supports numbered URL patterns such as `?page=3`, `/page/3/`, `/page-3`, `/pg-3`, and `#page=3`.
 - Offers per-site selectors, labels, URL templates, and behavior rules.
 - Handles updated single-page-app routes and browser-history navigation.
 - Provides per-site and per-tab pause controls.

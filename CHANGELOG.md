@@ -3,6 +3,18 @@
 All notable changes to Zen Page Skip are documented here. This project follows
 semantic versioning for the Sine mod manifest in `theme.json`.
 
+## 0.27.6 - 2026-12-29
+
+### Fixed
+
+- Listing sites that paginate with `/pg-2`-style URLs (for example
+  sextb.net genre pages, which also use `Next ›` / `‹ Prev` anchors inside
+  `ul.pagination`) are now supported: `/pg-N` is a built-in numbered pattern
+  for next/previous fallback and jump-to-page, so pagination works from
+  `/pg-N` pages even when no usable directional control is selected. The
+  first listing page without a `/pg-1` segment still relies on its Next
+  control.
+
 ## 0.27.5 - 2026-12-28
 
 ### Fixed
