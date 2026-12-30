@@ -118,7 +118,7 @@ Exports include a schema version. Imports validate known setting types, clamp su
 
 Zen Page Skip prefers the website's own pagination control. It checks document navigation hints first, then looks for a suitable visible control using its label, directional metadata, and pagination context. If no control is available, it can use a recognized numbered URL pattern.
 
-Before using a numbered URL fallback, it checks same-origin numbered page links already present in the document. If those links show that the requested page is not available, the fallback is rejected. If no numbered links are present, the normal fallback remains available. The mod does not send HEAD or OPTIONS requests for this check.
+Before using a numbered URL fallback, it checks same-origin numbered page links already present in the document. If those links show that the requested page is not available, the fallback is rejected. If no numbered links are present, the normal fallback remains available. For jump-to-page, when the current (usually first) page URL itself has no page number, the target can instead be built from one of those same-origin numbered page links. The mod does not send HEAD or OPTIONS requests for this check.
 
 Hash-only navigation is treated separately. The default `verify` mode checks whether visible page content changes after the fragment changes; a fragment update by itself is not treated as proof that pagination succeeded.
 

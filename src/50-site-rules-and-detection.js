@@ -1,14 +1,14 @@
 function isSiteDisabled(url) {
   let hostname;
   try {
-    hostname = new URL(url).hostname.toLowerCase().replace(/\.$/, "");
+    hostname = new URL(url).hostname.toLowerCase().replace(/\.+$/, "");
   } catch (error) {
     return false;
   }
 
   return getDisabledSites().some((rule) => {
     const wildcard = rule.startsWith("*.");
-    const host = (wildcard ? rule.slice(2) : rule).replace(/\.$/, "");
+    const host = (wildcard ? rule.slice(2) : rule).replace(/\.+$/, "");
     if (!/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(host)) return false;
     return wildcard ? hostname !== host && hostname.endsWith("." + host) : hostname === host;
   });
@@ -34,6 +34,17 @@ function getPageDocument() {
   }
 }
 
+function imageAltText(element) {
+  try {
+    return Array.from(element?.querySelectorAll?.("img[alt]") || [])
+      .map((image) => image.getAttribute?.("alt") || "")
+      .filter(Boolean)
+      .join(" ");
+  } catch (error) {
+    return "";
+  }
+}
+
 function normalizedText(element) {
   let labelledText = "";
   const labelledBy = element?.getAttribute("aria-labelledby");
@@ -43,7 +54,7 @@ function normalizedText(element) {
       .filter(Boolean)
       .join(" ");
   }
-  return (element?.getAttribute("aria-label") || element?.getAttribute("title") || labelledText || element?.textContent || "")
+  return (element?.getAttribute("aria-label") || element?.getAttribute("title") || labelledText || element?.textContent || imageAltText(element) || "")
     .replace(/\s+/g, " ")
     .trim()
     .toLowerCase();
@@ -151,7 +162,7 @@ function findRelPaginationUrl(direction, document, currentUrl) {
 }
 
 function canonicalizeHostname(hostname) {
-  return String(hostname || "").toLowerCase().replace(/\.$/, "");
+  return String(hostname || "").toLowerCase().replace(/\.+$/, "");
 }
 
 function getSiteRule(url) {

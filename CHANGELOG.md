@@ -3,6 +3,21 @@
 All notable changes to Zen Page Skip are documented here. This project follows
 semantic versioning for the Sine mod manifest in `theme.json`.
 
+## 0.27.7 - 2026-12-30
+
+### Fixed
+
+- Jump-to-page now works from first listing pages whose URL has no page
+  segment (for example a WordPress home page or a sextb genre listing): when
+  the current URL matches no built-in pattern, the target is built from a
+  same-origin numbered page link already present in the document.
+- Pagination controls whose only text is an image `alt` (icon-only image
+  links) are recognized by that alt text.
+- A control whose `scrollIntoView` throws no longer aborts the click.
+- Hostname canonicalization strips any number of trailing dots, and a
+  doubled-backslash regex that never matched a trailing dot in the
+  matched-rule diagnostic is fixed.
+
 ## 0.27.6 - 2026-12-29
 
 ### Fixed

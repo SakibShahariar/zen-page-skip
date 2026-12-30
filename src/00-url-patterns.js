@@ -1,6 +1,6 @@
 "use strict";
 
-const MOD_VERSION = "0.27.6";
+const MOD_VERSION = "0.27.7";
 const PREF_BRANCH = "zen-page-skip.";
 const DEFAULT_NEXT_SHORTCUT = "Alt+]";
 const DEFAULT_PREVIOUS_SHORTCUT = "Alt+[";
@@ -148,6 +148,41 @@ function getSpecificPageUrl(url, page) {
     if (url.match(pattern.regex)) return pattern.build(url, page);
   }
   return getCustomPageUrl(url, page);
+}
+
+// First pages often carry no page segment at all (for example a WordPress
+// home page or a sextb genre listing), so jump-to-page can build the target
+// from a same-origin numbered page link already present in the document.
+function getObservedPageUrl(currentUrl, page, document) {
+  if (!Number.isSafeInteger(page) || page < 1 || page > 1000000) return null;
+  if (!document || typeof document.querySelectorAll !== "function") return null;
+  let origin;
+  try {
+    origin = new URL(currentUrl).origin;
+  } catch (error) {
+    return null;
+  }
+  const normalizedCurrent = normalizeNavigationUrl(currentUrl);
+  try {
+    for (const anchor of document.querySelectorAll("a[href]")) {
+      const href = anchor.href || anchor.getAttribute?.("href");
+      if (!href) continue;
+      let candidate;
+      try {
+        candidate = new URL(href, currentUrl);
+      } catch (error) {
+        continue;
+      }
+      if (candidate.origin !== origin || candidate.username || candidate.password) continue;
+      if (getPageNumberFromUrl(candidate.href) === null) continue;
+      const target = getSpecificPageUrl(candidate.href, page);
+      const normalized = target ? normalizeNavigationUrl(target) : null;
+      if (normalized && normalized !== normalizedCurrent) return normalized;
+    }
+  } catch (error) {
+    return null;
+  }
+  return null;
 }
 
 let lastShortcutAt = 0;

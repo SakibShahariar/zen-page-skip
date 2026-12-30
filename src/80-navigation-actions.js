@@ -122,7 +122,7 @@ function jumpToPageInternal() {
     showToast("Enter a valid positive page number");
     return;
   }
-  const target = getSpecificPageUrl(url, page);
+  const target = getSpecificPageUrl(url, page) || getObservedPageUrl(url, page, getPageDocument());
   if (!target) {
     showToast("No supported page-number URL pattern found");
     return;
@@ -265,7 +265,11 @@ function jumpInternal(direction) {
       showToast("Navigation cancelled");
       return;
     }
-    control.scrollIntoView({ block: "nearest", behavior: "instant" });
+    try {
+      control.scrollIntoView({ block: "nearest", behavior: "instant" });
+    } catch (error) {
+      debugLog("control-scroll-failed", { errorName: error?.name || "Error" });
+    }
     try {
       control.click();
       if (hashOnly) {
@@ -310,7 +314,7 @@ function jumpInternal(direction) {
 
 function getMatchedSiteRulePattern(url) {
   try {
-    const hostname = new URL(url).hostname.toLowerCase().replace(/\\.$/, "");
+    const hostname = new URL(url).hostname.toLowerCase().replace(/\.+$/, "");
     const raw = Services.prefs.getStringPref(PREF_BRANCH + "site-rules", "");
     if (!raw || raw.length > 8192) return null;
     const rules = JSON.parse(raw);

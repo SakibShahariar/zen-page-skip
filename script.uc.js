@@ -1,6 +1,6 @@
 "use strict";
 
-const MOD_VERSION = "0.27.6";
+const MOD_VERSION = "0.27.7";
 const PREF_BRANCH = "zen-page-skip.";
 const DEFAULT_NEXT_SHORTCUT = "Alt+]";
 const DEFAULT_PREVIOUS_SHORTCUT = "Alt+[";
@@ -148,6 +148,41 @@ function getSpecificPageUrl(url, page) {
     if (url.match(pattern.regex)) return pattern.build(url, page);
   }
   return getCustomPageUrl(url, page);
+}
+
+// First pages often carry no page segment at all (for example a WordPress
+// home page or a sextb genre listing), so jump-to-page can build the target
+// from a same-origin numbered page link already present in the document.
+function getObservedPageUrl(currentUrl, page, document) {
+  if (!Number.isSafeInteger(page) || page < 1 || page > 1000000) return null;
+  if (!document || typeof document.querySelectorAll !== "function") return null;
+  let origin;
+  try {
+    origin = new URL(currentUrl).origin;
+  } catch (error) {
+    return null;
+  }
+  const normalizedCurrent = normalizeNavigationUrl(currentUrl);
+  try {
+    for (const anchor of document.querySelectorAll("a[href]")) {
+      const href = anchor.href || anchor.getAttribute?.("href");
+      if (!href) continue;
+      let candidate;
+      try {
+        candidate = new URL(href, currentUrl);
+      } catch (error) {
+        continue;
+      }
+      if (candidate.origin !== origin || candidate.username || candidate.password) continue;
+      if (getPageNumberFromUrl(candidate.href) === null) continue;
+      const target = getSpecificPageUrl(candidate.href, page);
+      const normalized = target ? normalizeNavigationUrl(target) : null;
+      if (normalized && normalized !== normalizedCurrent) return normalized;
+    }
+  } catch (error) {
+    return null;
+  }
+  return null;
 }
 
 let lastShortcutAt = 0;
@@ -869,14 +904,14 @@ function isExcludedByUserSelector(element, document) {
 function isSiteDisabled(url) {
   let hostname;
   try {
-    hostname = new URL(url).hostname.toLowerCase().replace(/\.$/, "");
+    hostname = new URL(url).hostname.toLowerCase().replace(/\.+$/, "");
   } catch (error) {
     return false;
   }
 
   return getDisabledSites().some((rule) => {
     const wildcard = rule.startsWith("*.");
-    const host = (wildcard ? rule.slice(2) : rule).replace(/\.$/, "");
+    const host = (wildcard ? rule.slice(2) : rule).replace(/\.+$/, "");
     if (!/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(host)) return false;
     return wildcard ? hostname !== host && hostname.endsWith("." + host) : hostname === host;
   });
@@ -902,6 +937,17 @@ function getPageDocument() {
   }
 }
 
+function imageAltText(element) {
+  try {
+    return Array.from(element?.querySelectorAll?.("img[alt]") || [])
+      .map((image) => image.getAttribute?.("alt") || "")
+      .filter(Boolean)
+      .join(" ");
+  } catch (error) {
+    return "";
+  }
+}
+
 function normalizedText(element) {
   let labelledText = "";
   const labelledBy = element?.getAttribute("aria-labelledby");
@@ -911,7 +957,7 @@ function normalizedText(element) {
       .filter(Boolean)
       .join(" ");
   }
-  return (element?.getAttribute("aria-label") || element?.getAttribute("title") || labelledText || element?.textContent || "")
+  return (element?.getAttribute("aria-label") || element?.getAttribute("title") || labelledText || element?.textContent || imageAltText(element) || "")
     .replace(/\s+/g, " ")
     .trim()
     .toLowerCase();
@@ -1019,7 +1065,7 @@ function findRelPaginationUrl(direction, document, currentUrl) {
 }
 
 function canonicalizeHostname(hostname) {
-  return String(hostname || "").toLowerCase().replace(/\.$/, "");
+  return String(hostname || "").toLowerCase().replace(/\.+$/, "");
 }
 
 function getSiteRule(url) {
@@ -1239,7 +1285,7 @@ function normalizeNavigationUrl(value, baseUrl) {
   try {
     const url = new URL(value, baseUrl);
     if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) return null;
-    url.hostname = url.hostname.toLowerCase().replace(/\.$/, "");
+    url.hostname = url.hostname.toLowerCase().replace(/\.+$/, "");
     if ((url.protocol === "http:" && url.port === "80") ||
         (url.protocol === "https:" && url.port === "443")) url.port = "";
     return url.href;
@@ -1529,7 +1575,7 @@ function jumpToPageInternal() {
     showToast("Enter a valid positive page number");
     return;
   }
-  const target = getSpecificPageUrl(url, page);
+  const target = getSpecificPageUrl(url, page) || getObservedPageUrl(url, page, getPageDocument());
   if (!target) {
     showToast("No supported page-number URL pattern found");
     return;
@@ -1672,7 +1718,11 @@ function jumpInternal(direction) {
       showToast("Navigation cancelled");
       return;
     }
-    control.scrollIntoView({ block: "nearest", behavior: "instant" });
+    try {
+      control.scrollIntoView({ block: "nearest", behavior: "instant" });
+    } catch (error) {
+      debugLog("control-scroll-failed", { errorName: error?.name || "Error" });
+    }
     try {
       control.click();
       if (hashOnly) {
@@ -1717,7 +1767,7 @@ function jumpInternal(direction) {
 
 function getMatchedSiteRulePattern(url) {
   try {
-    const hostname = new URL(url).hostname.toLowerCase().replace(/\\.$/, "");
+    const hostname = new URL(url).hostname.toLowerCase().replace(/\.+$/, "");
     const raw = Services.prefs.getStringPref(PREF_BRANCH + "site-rules", "");
     if (!raw || raw.length > 8192) return null;
     const rules = JSON.parse(raw);

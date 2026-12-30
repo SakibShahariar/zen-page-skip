@@ -1222,7 +1222,7 @@ test("creates an opt-in troubleshooting report with version and sanitized local 
   vm.runInContext("debugLog('candidate-scored',{label:'Private page heading',target:'https://secret.example/page?token=abc',tag:'A',score:90,threshold:70,accepted:true})",context);
   const report=JSON.parse(vm.runInContext("createTroubleshootingReport()",context));
   assert.equal(report.product,"Zen Page Skip");
-  assert.equal(report.version,"0.27.6");
+  assert.equal(report.version,"0.27.7");
   assert.deepEqual(JSON.parse(JSON.stringify(report.browser)),{name:"Zen Browser",version:"1.99"});
   assert.equal(report.diagnostics.length,1);
   assert.equal(report.privacy.pageContentIncluded,false);
@@ -2074,4 +2074,59 @@ test("sextb-style /pg- listing pagination is numbered and control-detectable",()
     current:base+"/pg-2",target:base+"/pg-3",document:prevDoc
   }));
   assert.equal(validation.valid,true);
+});
+
+test("image-alt-only pagination controls are recognized by their alt text",()=>{
+  const control=el({text:"",attrs:{href:"/page/2"},pagination:true});
+  control.querySelectorAll=(selector)=>selector==="img[alt]"?[{getAttribute:()=>"Next"}]:[];
+  const document={querySelector:()=>null,querySelectorAll:()=>[control]};
+  const browser={currentURI:{spec:"https://example.test/page/1"},contentDocument:document};
+  const {context}=load({gBrowser:{selectedTab:{linkedBrowser:browser}}});
+  assert.equal(vm.runInContext("normalizedText(control)",Object.assign(context,{control})),"next");
+  assert.equal(vm.runInContext("findPaginationControl(1)",context),control);
+});
+
+test("jump-to-page builds its target from observed numbered links on first pages",()=>{
+  const makeRig=(withNumbered)=>{
+    let loaded=null;
+    const anchors=withNumbered
+      ? [2,3,7,200].map((n)=>el({text:String(n),attrs:{href:`/jav-censored-ljc2ryki/pg-${n}`}}))
+      : [el({text:"Home",attrs:{href:"/"}})];
+    const document={querySelectorAll:()=>[anchors].flat()};
+    const browser={currentURI:{spec:"https://sextb.net/jav-censored-ljc2ryki"},contentDocument:document,loadURI:(uri)=>{loaded=uri}};
+    const {context}=load({gBrowser:{selectedTab:{linkedBrowser:browser}}});
+    context.Services.prefs.getBoolPref=()=>false;
+    context.Services.prompt.prompt=(_window,_title,_message,input)=>{input.value="5";return true};
+    return {context,loaded:()=>loaded};
+  };
+  const rig=makeRig(true);
+  vm.runInContext("jumpToPage()",rig.context);
+  assert.equal(rig.loaded(),"https://sextb.net/jav-censored-ljc2ryki/pg-5");
+  const empty=makeRig(false);
+  vm.runInContext("jumpToPage()",empty.context);
+  assert.equal(empty.loaded(),null);
+});
+
+test("a throwing scrollIntoView does not prevent the pagination click",()=>{
+  let clicked=0;
+  const control=el({text:"Next",attrs:{href:"/chapter/2"},pagination:true});
+  control.click=()=>{clicked++};
+  control.scrollIntoView=()=>{throw Error("scroll unavailable")};
+  const document={querySelector:()=>null,querySelectorAll:()=>[control]};
+  const browser={currentURI:{spec:"https://example.test/article"},contentDocument:document};
+  const {context}=load({gBrowser:{selectedTab:{linkedBrowser:browser}}});
+  context.Services.prefs.getBoolPref=()=>false;
+  vm.runInContext("jump(1)",context);
+  assert.equal(clicked,1);
+});
+
+test("multiple trailing dots are canonicalized away in hosts",()=>{
+  const {context}=load();
+  assert.equal(vm.runInContext("normalizeNavigationUrl('https://EXAMPLE.test../page/2')",context),"https://example.test/page/2");
+  assert.equal(vm.runInContext("canonicalizeHostname('EXAMPLE.test...')",context),"example.test");
+  context.Services.prefs.getStringPref=(name,fallback)=>name.endsWith("site-rules")
+    ? JSON.stringify({"example.test":{action:"click"}})
+    : fallback;
+  assert.equal(vm.runInContext("getSiteRule('https://example.test../page/1').action",context),"click");
+  assert.equal(vm.runInContext("getMatchedSiteRulePattern('https://example.test../page/1')",context),"example.test");
 });
